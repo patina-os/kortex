@@ -2377,8 +2377,13 @@ class Kortex:
         state = self.current()
         if not state:
             return matches + [self.waiting_match()]
-        return matches + view(state, self.elapsed(), self.agent.title, hasattr(self.agent, "abort"),
-                              self.handover, self.rest == self.session, self.ran, self.cut_fetches >= 2)
+        rows = view(state, self.elapsed(), self.agent.title, hasattr(self.agent, "abort"),
+                    self.handover, self.rest == self.session, self.ran, self.cut_fetches >= 2)
+        if not rows and not matches and self.asked_at is not None:
+            # the agent has the request and has not said yet that it works on it: no
+            # rows would empty the palette for that moment
+            rows = [match("waiting", f"Working · {seconds(self.now() - self.asked_at)}", ICON, 0.9, self.agent.title)]
+        return matches + rows
 
     def current(self):
         """What the agent said last of the conversation `kortex ›` shows, or None."""

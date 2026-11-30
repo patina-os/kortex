@@ -772,6 +772,15 @@ class View(unittest.TestCase):
         self.assertEqual(desk.notes[-1][:2], ("kortex stopped", kortex.markup(kortex.NOT_TAKEN)))
         self.assertIn(kortex.NOT_TAKEN, [m[1] for m in k.match("kortex ›")])
 
+    def test_the_palette_has_a_row_before_the_agent_says_it_works(self):
+        # opencode has the request and is still idle for a moment: the palette had no
+        # rows then, which the README's demo showed as an empty window.
+        k, oc, _desk, _clock = new()
+        k.run("ask" + SEP + "x", "", menu=True)
+        oc.history, oc.state = [user("x")], ("idle", "")
+        k.tick()
+        self.assertEqual([m[1].split(" · ")[0] for m in k.match("kortex ›")], ["Working"])
+
     def test_a_step_of_a_service_says_what_it_was_given(self):
         step = tool("tracker_update_issue", id="DES-103", priority="high", labels=["x"])
         self.assertEqual(kortex.tool_line(step), "tracker_update_issue id=DES-103, priority=high")

@@ -17,7 +17,7 @@ are drawn by `page.html` in patina's aurora colours.
   first, with what the step would do, the agent's words and the command (`patina` and
   the launcher are stand-ins that only print or do nothing). The first is answered
   with its row, Allow this once; then the palette is closed: a notification says the
-  second step asks and takes the answer, its Allow once, and the next one brings the
+  second step asks and takes the answer, its Allow this once, and the next one brings the
   agent's answer, whose Show opens the conversation. At the end, Show every step
   under the answer starts the panel: the terminal is a stand-in that notes the
   command kortex gives it, KWin's stand-in notes the docking, and the panel's lines are
