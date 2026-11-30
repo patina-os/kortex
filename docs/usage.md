@@ -55,14 +55,25 @@ window holds still instead of growing and shrinking with each word. It shows:
   on that row, ends what the agent does (opencode), and what it wrote until then stays
   under "You stopped it here". While a row asks, it says "Waiting for your answer" and
   holds still, so that the rows can be clicked. While the agent tries a provider it
-  cannot reach, it says so at once: "Retrying · 7 s · Can't reach the provider · try 2".
+  cannot reach, it says so at once: "Retrying · 7 s · Can't reach your AI provider · try 2";
+  a limit names whose it is: "Your AI provider (Mistral): Rate limit exceeded", not the
+  limit of a service the request is about.
 - **Its last words**: the last whole sentence it wrote, on a row of its own.
-- **Its steps so far, each in a word**: "Done so far: nmcli · iw · ping", a command's
-  first word or the tool's name. The commands themselves are the panel's.
+- **Its steps so far, each in a word**: "Done so far: nmcli · read a file · nextcloud:
+  webdav list directory (failed)", a command's first word or the tool in words, a step
+  that failed marked so; a step still running is not among them. The commands
+  themselves are the panel's.
+- **A connected service that did not start**, with its error and what to do: "nextcloud
+  did not start, so the agent cannot use it", then check the network and connect it
+  again (`patina ai connect nextcloud`). The agent answers without it meanwhile.
+- **A request of another conversation that waits for your answer**: "Another request
+  waits for your answer: …"; Enter switches to that conversation, whose rows answer it.
 - **Show every step**, which opens the panel.
 - **The answer**, once the agent is done, in place of the row that said how long: what
   it said after its last step (what it said between the steps is how it got there),
-  with how many steps it took beside it ("Enter copies · 3 steps"). The Markdown a
+  with how many steps it took beside it ("Enter copies · 3 steps"). A model that wrote
+  its answer only in its thoughts has them shown as the answer, said so, with Ask again
+  under it; one whose short last thought only plans says it stopped without an answer. The Markdown a
   model writes is read as far as a row can show it: bold, lists, a table's rows. An
   answer longer than twelve lines (as the row wraps them) or 1,500 characters shows
   its start, and a row below it, Show the whole answer, opens the panel on it. Enter or Copy puts the answer on the clipboard.
@@ -70,14 +81,18 @@ window holds still instead of growing and shrinking with each word. It shows:
   request, a service's tool its permissions put on `ask`), in what the agent said right
   before that step ("Allow: I'll add the alias to your .bashrc, after a copy of it as
   .bashrc.bak."). Under the words is what the step does: the whole command as it
-  will run, the path and the changed lines of a file, what a service's tool is given,
-  or the folder outside your home it reaches ("access outside your home folder").
+  will run, the path and the changed lines of a file, what a service's tool is given
+  (without what is empty, a file's content cut short, and for a public link or a
+  deletion a line that says what it means), or the folder outside your home it reaches
+  ("access outside your home folder").
   Words can be wrong: in a test an agent called a folder that held a thesis "one
   stale cache file", and words may describe the step after this one ("I'll install
   it" over a command that only looks it up). So the row starts with what the step
   would do, in kortex's words, worked out from the step itself: "Deletes", "Runs as
   root", "Installs or removes software", "Changes a service", "Stops a program",
-  "Reads from tracker", "Changes something in tracker", "Changes your network",
+  "Reads from tracker", "Deletes in tracker" and "Changes something in tracker" (from
+  the verbs anywhere in the tool's name, so `nc_webdav_read_file` reads), "Changes your
+  network", "Shows other programs' passwords and keys" (`ps e`),
   "Creates or changes files", "Changes a file", "Can overwrite a file", "Only looks",
   several at once where a command does several ("Deletes · as root"). kortex reads each
   part of a command for the program it runs, past `sudo`, wrappers such as `env`,
@@ -91,10 +106,13 @@ window holds still instead of growing and shrinking with each word. It shows:
   stops). Enter on the asking row itself answers nothing. Nothing runs before you
   choose. When two steps ask at once, the second has its answer rows once the first
   is answered. Always is offered only for commands that look and change nothing
-  whatever they are given (`ls`, `df`, `apt-cache`, `systemctl status` and the like):
+  whatever they are given (`ls`, `df`, `systemctl status` and the like):
   its rule is the command's start and `*`, so one Always on a `find … | wc -l` let
   `find -delete` run unasked later, and one on a `sudo` every later `sudo`. Not for
-  `du` or `wc` either, which print the lines of a file given `--files0-from`, nor for
+  `du` or `wc` either, which print the lines of a file given `--files0-from`, nor `ps`
+  (`ps e` prints other programs' environments, a service's token among them),
+  `findmnt` and `apt-cache` (`-F` and `-c` print a file), or `git status`, which runs
+  the programs a repository's settings name, nor for
   a web page or a search, which send what they are given out. A change to a file, a folder outside your
   home, a service's tool (one that only reads does not ask) and every other command
   offer Allow once and Deny: one Always on a service's delete would let every later
@@ -182,7 +200,8 @@ used up), with the time of its next try, or that the agent has tried for ten sec
 without reaching it. Show, or a click on the notification, opens
 the conversation in KRunner. A request you leave for a new one, or for a conversation
 from the list, while the agent works on it is followed on: a notification says when
-it asks first and what it answered, and its Show opens that conversation.
+it asks first, with Allow once and Deny as for the current one, and what it answered,
+and its Show opens that conversation.
 
 The start menu shows neither a long answer nor a row's actions, so a request sent from
 there opens the conversation in KRunner.
