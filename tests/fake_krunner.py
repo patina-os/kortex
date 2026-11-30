@@ -44,7 +44,7 @@ class Notifications(dbus.service.Object):
             Notifications.last += 1
         note = int(replaces) or Notifications.last
         body = body.replace("\t", " ").replace("\n", "<br>")
-        write(f"notify\t{note}\t{summary}\t{','.join(actions)}\t{bool(hints.get('transient'))}\t{body}")
+        write(f"notify\t{note}\t{summary}\t{'\x1f'.join(actions)}\t{bool(hints.get('transient'))}\t{body}")
         return note
 
     @dbus.service.signal(NOTIFICATIONS, signature="us")

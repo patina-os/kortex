@@ -134,7 +134,7 @@ def main():
         for line in lines[seen:]:
             kind, *rest = line.split("\t")
             if kind == "notify":
-                note("notify", id=int(rest[0]), summary=rest[1], actions=rest[2].split(","),
+                note("notify", id=int(rest[0]), summary=rest[1], actions=rest[2].split("\x1f"),
                      transient=rest[3] == "True", body=rest[4])
             elif kind == "kwin":
                 note("kwin", what=rest[0], name=rest[1] if len(rest) > 1 else "")

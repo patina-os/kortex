@@ -229,7 +229,7 @@ def main(agent):
                 if kind == "notify" and rest[1].endswith(" answered"):
                     return rest
         note, _summary, actions, _transient, _body = wait_for("a notification of the answer", told, 60)
-        assert actions.split(",")[:2] == ["default", "Show"], actions
+        assert actions.split("\x1f")[:2] == ["default", "Show"], actions
         shown = record.read_text().count(f"kortex\t{opening}\n")
         notifications = bus.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
         notifications.Invoke(dbus.UInt32(int(note)), "show", dbus_interface="io.github.patina_os.kortex.Test")

@@ -1,18 +1,18 @@
 [
  {
-  "t": 806,
+  "t": 742,
   "kind": "start",
-  "kortex": "0.9.0",
+  "kortex": "0.10.0",
   "opencode": "1.19.6"
  },
  {
-  "t": 1210,
+  "t": 1144,
   "kind": "shortcut",
   "key": "Meta+A",
   "opened": "ai "
  },
  {
-  "t": 1212,
+  "t": 1147,
   "kind": "view",
   "query": "ai ",
   "matches": [
@@ -29,39 +29,23 @@
    {
     "id": "waiting",
     "key": "",
-    "text": "Waiting for the agent…",
-    "subtext": "Starts with the first request",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "try",
-    "key": "why is my wifi slow?",
-    "text": "Try: why is my wifi slow?",
-    "subtext": "Enter puts it in the field",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "try",
-    "key": "what keeps the fan busy?",
-    "text": "Try: what keeps the fan busy?",
-    "subtext": "Enter puts it in the field",
+    "text": "Loading your conversations…",
+    "subtext": "The agent starts for it",
     "actions": [],
     "multiline": false
    },
    {
     "id": "handover",
     "key": "",
-    "text": "Allow the rest of a task: off",
-    "subtext": "Enter turns it on: one yes can cover the rest of a request · deleting, root, installs and services still ask",
+    "text": "Allow the rest of this task: off",
+    "subtext": "Enter turns it on: one yes covers the rest of a request · still asks: deleting, running as root, installing software, changing or enabling a service, and the connected services' changes",
     "actions": [],
     "multiline": false
    }
   ]
  },
  {
-  "t": 3720,
+  "t": 3654,
   "kind": "view",
   "query": "ai ",
   "matches": [
@@ -94,15 +78,15 @@
    {
     "id": "handover",
     "key": "",
-    "text": "Allow the rest of a task: off",
-    "subtext": "Enter turns it on: one yes can cover the rest of a request · deleting, root, installs and services still ask",
+    "text": "Allow the rest of this task: off",
+    "subtext": "Enter turns it on: one yes covers the rest of a request · still asks: deleting, running as root, installing software, changing or enabling a service, and the connected services' changes",
     "actions": [],
     "multiline": false
    }
   ]
  },
  {
-  "t": 3721,
+  "t": 3655,
   "kind": "type",
   "query": "ai how full is my disk?",
   "matches": [
@@ -117,75 +101,48 @@
   ]
  },
  {
-  "t": 3721,
+  "t": 3655,
   "kind": "run",
   "id": "ask",
   "action": ""
  },
  {
-  "t": 4021,
+  "t": 3956,
   "kind": "reopen",
   "query": "kortex › "
  },
  {
-  "t": 4023,
+  "t": 3961,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
    {
     "id": "waiting",
     "key": "",
-    "text": "Waiting for the agent…",
-    "subtext": "Starts with the first request",
+    "text": "Working · 0 s",
+    "subtext": "opencode",
     "actions": [],
     "multiline": false
    }
   ]
  },
  {
-  "t": 4477,
+  "t": 4567,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
    {
-    "id": "answer",
+    "id": "waiting",
     "key": "",
-    "text": "Working · 0 s",
-    "subtext": "opencode",
-    "actions": [
-     "terminal",
-     "stop"
-    ],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "said",
-    "text": "Nothing said yet",
-    "subtext": "The agent's words",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "done",
-    "text": "No steps yet",
-    "subtext": "Its steps, each in a word",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "steps",
-    "key": "",
-    "text": "Show every step",
-    "subtext": "Opens the panel beside your windows",
+    "text": "Loading the conversation…",
+    "subtext": "",
     "actions": [],
     "multiline": false
    }
   ]
  },
  {
-  "t": 4781,
+  "t": 5175,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -227,7 +184,7 @@
   ]
  },
  {
-  "t": 5084,
+  "t": 5479,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -269,7 +226,49 @@
   ]
  },
  {
-  "t": 5846,
+  "t": 5784,
+  "kind": "view",
+  "query": "kortex ›",
+  "matches": [
+   {
+    "id": "answer",
+    "key": "",
+    "text": "Thinking · 2 s",
+    "subtext": "opencode",
+    "actions": [
+     "terminal",
+     "stop"
+    ],
+    "multiline": false
+   },
+   {
+    "id": "info",
+    "key": "said",
+    "text": "Nothing said yet",
+    "subtext": "The agent's words",
+    "actions": [],
+    "multiline": false
+   },
+   {
+    "id": "info",
+    "key": "done",
+    "text": "No steps yet",
+    "subtext": "Its steps, each in a word",
+    "actions": [],
+    "multiline": false
+   },
+   {
+    "id": "steps",
+    "key": "",
+    "text": "Show every step",
+    "subtext": "Opens the panel beside your windows",
+    "actions": [],
+    "multiline": false
+   }
+  ]
+ },
+ {
+  "t": 6239,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -311,7 +310,7 @@
   ]
  },
  {
-  "t": 6757,
+  "t": 6698,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -353,91 +352,7 @@
   ]
  },
  {
-  "t": 7212,
-  "kind": "view",
-  "query": "kortex ›",
-  "matches": [
-   {
-    "id": "answer",
-    "key": "",
-    "text": "Thinking · 3 s · df on / shows it, and patina lets df…",
-    "subtext": "opencode",
-    "actions": [
-     "terminal",
-     "stop"
-    ],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "said",
-    "text": "Nothing said yet",
-    "subtext": "The agent's words",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "done",
-    "text": "No steps yet",
-    "subtext": "Its steps, each in a word",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "steps",
-    "key": "",
-    "text": "Show every step",
-    "subtext": "Opens the panel beside your windows",
-    "actions": [],
-    "multiline": false
-   }
-  ]
- },
- {
-  "t": 7668,
-  "kind": "view",
-  "query": "kortex ›",
-  "matches": [
-   {
-    "id": "answer",
-    "key": "",
-    "text": "Working · 3 s",
-    "subtext": "opencode",
-    "actions": [
-     "terminal",
-     "stop"
-    ],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "said",
-    "text": "Nothing said yet",
-    "subtext": "The agent's words",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "done",
-    "text": "No steps yet",
-    "subtext": "Its steps, each in a word",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "steps",
-    "key": "",
-    "text": "Show every step",
-    "subtext": "Opens the panel beside your windows",
-    "actions": [],
-    "multiline": false
-   }
-  ]
- },
- {
-  "t": 7822,
+  "t": 7760,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -479,7 +394,7 @@
   ]
  },
  {
-  "t": 8127,
+  "t": 8370,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -521,7 +436,7 @@
   ]
  },
  {
-  "t": 8736,
+  "t": 8677,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -563,14 +478,56 @@
   ]
  },
  {
-  "t": 8888,
+  "t": 9740,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
    {
     "id": "answer",
     "key": "",
-    "text": "Working · 5 s · running a command",
+    "text": "Working · 6 s",
+    "subtext": "opencode",
+    "actions": [
+     "terminal",
+     "stop"
+    ],
+    "multiline": false
+   },
+   {
+    "id": "info",
+    "key": "said",
+    "text": "Let me look at your disk.",
+    "subtext": "The agent's words",
+    "actions": [],
+    "multiline": false
+   },
+   {
+    "id": "info",
+    "key": "done",
+    "text": "No steps yet",
+    "subtext": "Its steps, each in a word",
+    "actions": [],
+    "multiline": false
+   },
+   {
+    "id": "steps",
+    "key": "",
+    "text": "Show every step",
+    "subtext": "Opens the panel beside your windows",
+    "actions": [],
+    "multiline": false
+   }
+  ]
+ },
+ {
+  "t": 9893,
+  "kind": "view",
+  "query": "kortex ›",
+  "matches": [
+   {
+    "id": "answer",
+    "key": "",
+    "text": "Working · 6 s · running a command",
     "subtext": "opencode",
     "actions": [
      "terminal",
@@ -605,49 +562,7 @@
   ]
  },
  {
-  "t": 9647,
-  "kind": "view",
-  "query": "kortex ›",
-  "matches": [
-   {
-    "id": "answer",
-    "key": "",
-    "text": "Thinking · 5 s · 1 step so far",
-    "subtext": "opencode",
-    "actions": [
-     "terminal",
-     "stop"
-    ],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "said",
-    "text": "Let me look at your disk.",
-    "subtext": "The agent's words",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "done",
-    "text": "Done so far: df",
-    "subtext": "Its steps, each in a word",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "steps",
-    "key": "",
-    "text": "Show every step",
-    "subtext": "Opens the panel beside your windows",
-    "actions": [],
-    "multiline": false
-   }
-  ]
- },
- {
-  "t": 9800,
+  "t": 10349,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -689,14 +604,14 @@
   ]
  },
  {
-  "t": 10104,
+  "t": 10805,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
    {
     "id": "answer",
     "key": "",
-    "text": "Thinking · 6 s · df answered: free space and use of the…",
+    "text": "Thinking · 7 s · 1 step so far",
     "subtext": "opencode",
     "actions": [
      "terminal",
@@ -731,14 +646,14 @@
   ]
  },
  {
-  "t": 10558,
+  "t": 11413,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
    {
     "id": "answer",
     "key": "",
-    "text": "Thinking · 6 s · Say both, briefly.",
+    "text": "Thinking · 7 s · df answered: free space and use of the…",
     "subtext": "opencode",
     "actions": [
      "terminal",
@@ -773,14 +688,14 @@
   ]
  },
  {
-  "t": 10710,
+  "t": 11717,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
    {
     "id": "answer",
     "key": "",
-    "text": "Working · 6 s · 1 step so far",
+    "text": "Thinking · 8 s · Say both, briefly.",
     "subtext": "opencode",
     "actions": [
      "terminal",
@@ -791,7 +706,7 @@
    {
     "id": "info",
     "key": "said",
-    "text": "Nothing said yet",
+    "text": "Let me look at your disk.",
     "subtext": "The agent's words",
     "actions": [],
     "multiline": false
@@ -815,49 +730,7 @@
   ]
  },
  {
-  "t": 10862,
-  "kind": "view",
-  "query": "kortex ›",
-  "matches": [
-   {
-    "id": "answer",
-    "key": "",
-    "text": "Working · 7 s · 1 step so far",
-    "subtext": "opencode",
-    "actions": [
-     "terminal",
-     "stop"
-    ],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "said",
-    "text": "Nothing said yet",
-    "subtext": "The agent's words",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "done",
-    "text": "Done so far: df",
-    "subtext": "Its steps, each in a word",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "steps",
-    "key": "",
-    "text": "Show every step",
-    "subtext": "Opens the panel beside your windows",
-    "actions": [],
-    "multiline": false
-   }
-  ]
- },
- {
-  "t": 11775,
+  "t": 11869,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -875,7 +748,7 @@
    {
     "id": "info",
     "key": "said",
-    "text": "Your system disk has 60G free of 252G (15% used).",
+    "text": "Nothing said yet",
     "subtext": "The agent's words",
     "actions": [],
     "multiline": false
@@ -899,14 +772,98 @@
   ]
  },
  {
-  "t": 11928,
+  "t": 12782,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
    {
     "id": "answer",
     "key": "",
-    "text": "Your system disk has 60G free of 252G (15% used).",
+    "text": "Working · 9 s · 1 step so far",
+    "subtext": "opencode",
+    "actions": [
+     "terminal",
+     "stop"
+    ],
+    "multiline": false
+   },
+   {
+    "id": "info",
+    "key": "said",
+    "text": "Nothing said yet",
+    "subtext": "The agent's words",
+    "actions": [],
+    "multiline": false
+   },
+   {
+    "id": "info",
+    "key": "done",
+    "text": "Done so far: df",
+    "subtext": "Its steps, each in a word",
+    "actions": [],
+    "multiline": false
+   },
+   {
+    "id": "steps",
+    "key": "",
+    "text": "Show every step",
+    "subtext": "Opens the panel beside your windows",
+    "actions": [],
+    "multiline": false
+   }
+  ]
+ },
+ {
+  "t": 12935,
+  "kind": "view",
+  "query": "kortex ›",
+  "matches": [
+   {
+    "id": "answer",
+    "key": "",
+    "text": "Working · 9 s · 1 step so far",
+    "subtext": "opencode",
+    "actions": [
+     "terminal",
+     "stop"
+    ],
+    "multiline": false
+   },
+   {
+    "id": "info",
+    "key": "said",
+    "text": "Your system disk has 59G free of 252G (15% used).",
+    "subtext": "The agent's words",
+    "actions": [],
+    "multiline": false
+   },
+   {
+    "id": "info",
+    "key": "done",
+    "text": "Done so far: df",
+    "subtext": "Its steps, each in a word",
+    "actions": [],
+    "multiline": false
+   },
+   {
+    "id": "steps",
+    "key": "",
+    "text": "Show every step",
+    "subtext": "Opens the panel beside your windows",
+    "actions": [],
+    "multiline": false
+   }
+  ]
+ },
+ {
+  "t": 13087,
+  "kind": "view",
+  "query": "kortex ›",
+  "matches": [
+   {
+    "id": "answer",
+    "key": "",
+    "text": "Your system disk has 59G free of 252G (15% used).",
     "subtext": "opencode · Enter copies · 1 step",
     "actions": [
      "copy",
@@ -925,13 +882,13 @@
   ]
  },
  {
-  "t": 14830,
+  "t": 15989,
   "kind": "shortcut",
   "key": "Meta+A",
   "opened": "ai "
  },
  {
-  "t": 14831,
+  "t": 15991,
   "kind": "view",
   "query": "ai ",
   "matches": [
@@ -948,15 +905,15 @@
    {
     "id": "handover",
     "key": "",
-    "text": "Allow the rest of a task: off",
-    "subtext": "Enter turns it on: one yes can cover the rest of a request · deleting, root, installs and services still ask",
+    "text": "Allow the rest of this task: off",
+    "subtext": "Enter turns it on: one yes covers the rest of a request · still asks: deleting, running as root, installing software, changing or enabling a service, and the connected services' changes",
     "actions": [],
     "multiline": false
    }
   ]
  },
  {
-  "t": 15335,
+  "t": 16493,
   "kind": "view",
   "query": "ai ",
   "matches": [
@@ -972,7 +929,7 @@
    },
    {
     "id": "session",
-    "key": "ses_e08010a54ffe2e7hEFKFCaPTcQ",
+    "key": "ses_dd37e546dffeNZWSKV05unykxy",
     "text": "how full is my disk?",
     "subtext": "Continue · just now",
     "actions": [],
@@ -981,15 +938,15 @@
    {
     "id": "handover",
     "key": "",
-    "text": "Allow the rest of a task: off",
-    "subtext": "Enter turns it on: one yes can cover the rest of a request · deleting, root, installs and services still ask",
+    "text": "Allow the rest of this task: off",
+    "subtext": "Enter turns it on: one yes covers the rest of a request · still asks: deleting, running as root, installing software, changing or enabling a service, and the connected services' changes",
     "actions": [],
     "multiline": false
    }
   ]
  },
  {
-  "t": 15337,
+  "t": 16494,
   "kind": "type",
   "query": "ai install PhotoCraft for me",
   "matches": [
@@ -1012,18 +969,33 @@
   ]
  },
  {
-  "t": 15337,
+  "t": 16494,
   "kind": "run",
   "id": "ask",
   "action": ""
  },
  {
-  "t": 15638,
+  "t": 16795,
   "kind": "reopen",
   "query": "kortex › "
  },
  {
-  "t": 15639,
+  "t": 16796,
+  "kind": "view",
+  "query": "kortex ›",
+  "matches": [
+   {
+    "id": "waiting",
+    "key": "",
+    "text": "Loading the conversation…",
+    "subtext": "",
+    "actions": [],
+    "multiline": false
+   }
+  ]
+ },
+ {
+  "t": 16950,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -1065,49 +1037,7 @@
   ]
  },
  {
-  "t": 16247,
-  "kind": "view",
-  "query": "kortex ›",
-  "matches": [
-   {
-    "id": "answer",
-    "key": "",
-    "text": "Thinking · 0 s · PhotoCraft is part of the ArtCraft…",
-    "subtext": "opencode",
-    "actions": [
-     "terminal",
-     "stop"
-    ],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "said",
-    "text": "Nothing said yet",
-    "subtext": "The agent's words",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "done",
-    "text": "No steps yet",
-    "subtext": "Its steps, each in a word",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "steps",
-    "key": "",
-    "text": "Show every step",
-    "subtext": "Opens the panel beside your windows",
-    "actions": [],
-    "multiline": false
-   }
-  ]
- },
- {
-  "t": 16399,
+  "t": 17559,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -1149,7 +1079,7 @@
   ]
  },
  {
-  "t": 17310,
+  "t": 18470,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -1191,7 +1121,7 @@
   ]
  },
  {
-  "t": 17462,
+  "t": 18623,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -1233,7 +1163,7 @@
   ]
  },
  {
-  "t": 18375,
+  "t": 19536,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -1275,49 +1205,7 @@
   ]
  },
  {
-  "t": 18528,
-  "kind": "view",
-  "query": "kortex ›",
-  "matches": [
-   {
-    "id": "answer",
-    "key": "",
-    "text": "Thinking · 3 s · That changes the system, so it waits…",
-    "subtext": "opencode",
-    "actions": [
-     "terminal",
-     "stop"
-    ],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "said",
-    "text": "Nothing said yet",
-    "subtext": "The agent's words",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "info",
-    "key": "done",
-    "text": "No steps yet",
-    "subtext": "Its steps, each in a word",
-    "actions": [],
-    "multiline": false
-   },
-   {
-    "id": "steps",
-    "key": "",
-    "text": "Show every step",
-    "subtext": "Opens the panel beside your windows",
-    "actions": [],
-    "multiline": false
-   }
-  ]
- },
- {
-  "t": 18680,
+  "t": 19839,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -1359,7 +1247,7 @@
   ]
  },
  {
-  "t": 19442,
+  "t": 20600,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -1401,7 +1289,7 @@
   ]
  },
  {
-  "t": 20053,
+  "t": 21208,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -1443,24 +1331,21 @@
   ]
  },
  {
-  "t": 20205,
+  "t": 21361,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
    {
     "id": "permission",
-    "key": "per_1f7ff3515001YBAl1tYHyLszmZ",
+    "key": "per_22c81ecf4001GvY2I7YbRxa4FP",
     "text": "<b>Installs or removes software</b><br>Allow: I'll install patina's ArtCraft bundle, which brings the launcher PhotoCraft comes from.<br>patina install --bundles artcraft",
     "subtext": "Asks first",
-    "actions": [
-     "allow-once",
-     "deny"
-    ],
+    "actions": [],
     "multiline": true
    },
    {
     "id": "allow",
-    "key": "per_1f7ff3515001YBAl1tYHyLszmZ",
+    "key": "per_22c81ecf4001GvY2I7YbRxa4FP",
     "text": "Allow this once",
     "subtext": "Enter",
     "actions": [],
@@ -1468,7 +1353,7 @@
    },
    {
     "id": "deny",
-    "key": "per_1f7ff3515001YBAl1tYHyLszmZ",
+    "key": "per_22c81ecf4001GvY2I7YbRxa4FP",
     "text": "Don't, stop here",
     "subtext": "Enter",
     "actions": [],
@@ -1477,7 +1362,7 @@
    {
     "id": "answer",
     "key": "",
-    "text": "Waiting for your answer · Shift+Enter allows once",
+    "text": "Waiting for your answer",
     "subtext": "opencode",
     "actions": [
      "terminal",
@@ -1488,27 +1373,27 @@
   ]
  },
  {
-  "t": 21706,
+  "t": 22862,
   "kind": "pause",
   "what": "nothing has run yet"
  },
  {
-  "t": 21708,
+  "t": 22864,
   "kind": "run",
   "id": "allow",
   "action": ""
  },
  {
-  "t": 22009,
+  "t": 23165,
   "kind": "reopen",
   "query": "kortex › "
  },
  {
-  "t": 23710,
+  "t": 24865,
   "kind": "close"
  },
  {
-  "t": 24112,
+  "t": 25467,
   "kind": "notify",
   "id": 1,
   "summary": "kortex is working on it",
@@ -1522,7 +1407,7 @@
   "body": "install PhotoCraft for me<br>A notification follows when it answers."
  },
  {
-  "t": 26316,
+  "t": 26869,
   "kind": "notify",
   "id": 2,
   "summary": "kortex asks first · Runs a command",
@@ -1530,9 +1415,9 @@
    "default",
    "Show",
    "allow-once",
-   "Allow once",
+   "Allow this once",
    "deny",
-   "Deny",
+   "Don't, stop here",
    "show",
    "Show"
   ],
@@ -1540,13 +1425,13 @@
   "body": "Allow: The bundle is in. Now I'll open the ArtCraft Launcher, where you pick PhotoCraft.<br>setsid -f artcraft-launcher"
  },
  {
-  "t": 28817,
+  "t": 29370,
   "kind": "act",
   "id": 2,
   "action": "allow-once"
  },
  {
-  "t": 36034,
+  "t": 36787,
   "kind": "notify",
   "id": 1,
   "summary": "kortex answered",
@@ -1560,18 +1445,18 @@
   "body": "The ArtCraft Launcher is open: pick PhotoCraft there, and the launcher keeps it up to date. To remove it later, ask me to remove the artcraft bundle."
  },
  {
-  "t": 38035,
+  "t": 38787,
   "kind": "act",
   "id": 1,
   "action": "show"
  },
  {
-  "t": 38437,
+  "t": 39189,
   "kind": "reopen",
   "query": "kortex › "
  },
  {
-  "t": 38439,
+  "t": 39190,
   "kind": "view",
   "query": "kortex ›",
   "matches": [
@@ -1597,27 +1482,27 @@
   ]
  },
  {
-  "t": 39939,
+  "t": 40691,
   "kind": "run",
   "id": "steps",
   "action": ""
  },
  {
-  "t": 40241,
+  "t": 40992,
   "kind": "kwin",
   "what": "load",
   "name": "kortex-panel"
  },
  {
-  "t": 40241,
+  "t": 40992,
   "kind": "kwin",
   "what": "run",
   "name": ""
  },
  {
-  "t": 40764,
+  "t": 41518,
   "kind": "panel",
-  "command": "-e /root/.local/bin/opencode attach http://127.0.0.1:53853 --session ses_e0800dcf6ffemGyS6lADvg8w3h",
+  "command": "-e /root/.local/bin/opencode attach http://127.0.0.1:59237 --session ses_dd37e251dffe8vVaDrM6nRjMHm",
   "lines": [
    {
     "kind": "user",
