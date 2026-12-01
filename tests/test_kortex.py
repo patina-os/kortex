@@ -600,13 +600,18 @@ class View(unittest.TestCase):
                             ("grep", ["*"]), ("doom_loop", ["*"]),
                             # du and wc print a file's lines given --files0-from; a fetch or
                             # a search sends what it is given out, to any host
-                            ("bash", ["du *"]), ("bash", ["wc *"]), ("webfetch", ["*"]), ("websearch", ["*"])):
+                            ("bash", ["du *"]), ("bash", ["wc *"]), ("webfetch", ["*"]), ("websearch", ["*"]),
+                            # `ps e` prints every program's environment, a service's token too;
+                            # findmnt -F and apt-cache -c a file; git status runs what the
+                            # repository's core.fsmonitor names
+                            ("bash", ["ps *"]), ("bash", ["findmnt *"]), ("bash", ["apt-cache *"]),
+                            ("bash", ["git status *"])):
             asked = dict(PERMISSION, permission=kind, always=rules)
             self.assertFalse(kortex.always_offered(asked), rules)
             rows = kortex.view({"messages": [], "status": ("busy", ""), "permissions": [asked]})
             self.assertNotIn("always", [m[0].split(SEP)[0] for m in rows])
-        for kind, rules in (("bash", ["ls *", "df *"]), ("bash", ["systemctl status *", "git status *"]),
-                            ("bash", ["apt-cache *"]), ("glob", ["*"]), ("bash", [])):
+        for kind, rules in (("bash", ["ls *", "df *"]), ("bash", ["systemctl status *", "pgrep *"]),
+                            ("glob", ["*"]), ("bash", [])):
             self.assertTrue(kortex.always_offered(dict(PERMISSION, permission=kind, always=rules)), rules)
         k, oc, _desk, _clock = new()
         k.run("ask" + SEP + "x", "")
@@ -708,7 +713,15 @@ class View(unittest.TestCase):
 
     def test_retrying(self):
         state = dict(busy(text("x")), status=("retry", "rate limited"))
-        self.assertEqual(kortex.view(state, 5)[0][1], "Retrying · 5 s · rate limited")  # the seconds go on
+        # the seconds go on; whose limit it is: during a request to a service, a limit read as its
+        self.assertEqual(kortex.view(state, 5)[0][1], "Retrying · 5 s · Your AI provider: rate limited")
+        reply = assistant(text("x"))
+        reply["info"]["providerID"] = "custom"
+        state["messages"][1] = reply
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OPENCODE_CONFIG": home + "/oc.json"}):
+            Path(home, "oc.json").write_text('{"provider": {"custom": {"name": "Your own · api.example.eu"}}}')
+            self.assertEqual(kortex.view(state, 5)[0][1],
+                             "Retrying · 5 s · Your AI provider (Your own · api.example.eu): rate limited")
 
     def test_a_provider_that_cannot_be_reached_is_named(self):
         # A minute of "working", then a raw transport error with no hint what to do; it
@@ -735,7 +748,7 @@ class View(unittest.TestCase):
         said = "Cannot connect to API: ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
         retrying = dict(busy(), status=("retry", said + " · try 2"))
         rows = kortex.view(retrying, 7)
-        self.assertEqual(rows[0][1], "Retrying · 7 s · Can't reach the provider · try 2 · patina ai login checks it")
+        self.assertEqual(rows[0][1], "Retrying · 7 s · Can't reach your AI provider · try 2 · patina ai login checks it")
         self.assertEqual(kinds(rows), ["answer", "steps"])
         # a closed palette is told after a while of retries, not only of a limit that lasts
         k, oc, desk, clock = new()
@@ -745,7 +758,7 @@ class View(unittest.TestCase):
         clock.t += kortex.TELL_RETRY
         k.tick()
         self.assertEqual(desk.notes[-1][0], "kortex waits for the provider")
-        self.assertEqual(desk.notes[-1][1], "Can't reach the provider · try 2 · patina ai login checks it<br>x<br>"
+        self.assertEqual(desk.notes[-1][1], "Can't reach your AI provider · try 2 · patina ai login checks it<br>x<br>"
                                             "It tries again by itself. Show opens the conversation, where Stop ends it.")
         k.tick()
         self.assertEqual(sum(n[0] == "kortex waits for the provider" for n in desk.notes), 1)
@@ -835,7 +848,7 @@ class View(unittest.TestCase):
         self.assertEqual([m[0] for m in matches], ["answer", "info" + SEP + "said", "info" + SEP + "done", "steps"])
         self.assertEqual(matches[0][1], "Working · 9 s · reading a file")  # a step was the last thing it did
         self.assertEqual(matches[1][1], "Looking.")
-        self.assertEqual(matches[2][1], "Done so far: apt-cache · read")  # a word each, not the commands
+        self.assertEqual(matches[2][1], "Done so far: apt-cache · read a file")  # a word each, not the commands
         self.assertIn("terminal", matches[0][4]["actions"])
         self.assertFalse(any(m[4]["multiline"] for m in matches))  # one line each: the window holds still
 
@@ -1514,8 +1527,17 @@ class Runner(unittest.TestCase):
         oc.pending = [dict(PERMISSION, sessionID="ses_1")]
         histories["ses_1"].append(assistant(text("I'll save it.")))
         k.tick()
-        self.assertEqual(desk.notes[-1][:2], ("kortex asks first", ("write an essay<br>Allow: I'll save it.<br>"
-                                                                     "patina theme mode light")))
+        self.assertEqual(desk.notes[-1][:2], ("kortex asks first · Runs a command",
+                                              "write an essay<br>Allow: I'll save it.<br>patina theme mode light"))
+        # answered where it is, as the current conversation's step (it had only Show)
+        self.assertEqual(desk.buttons[-1], [("allow-once", kortex.ALLOW_ONCE), ("deny", kortex.DENY)])
+        # and seen in the palette, with a row that switches to it
+        row = next(m for m in k.match("kortex ›") if m[0] == "session" + SEP + "ses_1")
+        self.assertEqual(row[1], "Another request waits for your answer: write an essay")
+        k.act(len(desk.notes), "allow-once")
+        self.assertEqual(oc.replies, [("per_1", "once")])
+        self.assertEqual(k.session, "ses_2")  # answered without leaving this conversation
+        self.assertNotIn("session" + SEP + "ses_1", [m[0] for m in k.match("kortex ›")])
         oc.pending = []
         histories["ses_1"][-1]["parts"].append(text("Here is the essay."))
         states["ses_1"] = ("idle", "")
@@ -2627,3 +2649,146 @@ class Handover(unittest.TestCase):
         k.run("rest" + SEP + "per_1", "")
         self.assertEqual(oc.replies, [])
         self.assertNotIn("handover", kinds(k.match("ai")))
+
+
+class TestRoundOf30November(unittest.TestCase):
+    """The findings of patina's test round of 30 November 2026."""
+
+    def test_a_service_s_tool_is_read_by_every_word_of_its_name(self):
+        # nextcloud-mcp-server's tools start with nc: every one read "Changes something".
+        for tool_name, said in (("nc_webdav_delete_resource", "Deletes in nextcloud"),
+                                ("nc_shopping_list_delete_list", "Deletes in nextcloud"),  # a delete, not a list
+                                ("nc_shopping_list_clear_checked_items", "Deletes in nextcloud"),
+                                ("nc_webdav_read_file", "Reads from nextcloud"),
+                                ("nc_calendar_list_events", "Reads from nextcloud"),
+                                ("nc_webdav_find_by_name", "Reads from nextcloud"),
+                                ("nc_shopping_list_add_item", "Changes something in nextcloud"),  # list is a noun
+                                ("nc_webdav_write_file", "Changes something in nextcloud"),
+                                ("nc_share_create_public_link", "Changes something in nextcloud"),
+                                ("getPage", "Reads from nextcloud")):
+            self.assertEqual(kortex.risk({"permission": "nextcloud_" + tool_name, "patterns": ["*"], "always": ["*"]}),
+                             (said, True), tool_name)
+        # Hermes' gate gives what the tool is given after its name: not part of the name
+        gate = {"permission": "tracker", "patterns": ['update_issue {"title": "list of deletes"}'], "service": True}
+        self.assertEqual(kortex.risk(gate), ("Changes something in tracker", True))
+
+    def test_ps_e_findmnt_f_apt_cache_c_and_git_status_do_not_only_look(self):
+        # `ps eww` printed the Nextcloud token from the MCP server's environment, unasked.
+        def said(command):
+            return kortex.risk({"permission": "bash", "metadata": {"command": command}, "always": []})
+
+        for command in ("ps e", "ps eww -u patina -o pid,args", "ps -o args= e -p 1", "ps axe"):
+            self.assertEqual(said(command), ("Shows other programs' passwords and keys", True), command)
+        for command in ("findmnt -F /tmp/cred", "findmnt --tab-file=/tmp/cred", "apt-cache -c /tmp/cred show x",
+                        "git status", "git diff", "git log -p"):
+            self.assertEqual(said(command), ("Runs a command", False), command)
+        for command in ("ps aux", "ps -ef", "ps -eo pid,etime,args", "findmnt", "apt-cache policy firefox-esr"):
+            self.assertEqual(said(command), ("Only looks", False), command)
+        for command in ("ps aux", "findmnt", "apt-cache show x", "git status"):
+            self.assertFalse(kortex.looks_only(command), command)  # Always would cover `ps e` and the rest
+
+    def test_a_service_that_did_not_start_is_said(self):
+        oc = kortex.Opencode("http://127.0.0.1:4096", None)
+        oc.request = lambda *a, **kw: {"nextcloud": {"status": "failed", "error": "MCP error -32000: Connection closed"},
+                                       "linear": {"status": "connected"}}
+        self.assertEqual(oc.failed_services(), {"nextcloud": "MCP error -32000: Connection closed"})
+
+        def unreachable(*a, **kw):
+            raise kortex.AgentError("no")
+        oc.request = unreachable
+        self.assertEqual(oc.failed_services(), {})
+        state = dict(busy(text("The answer.")), status=("idle", ""),
+                     failed={"nextcloud": "MCP error -32000: Connection closed"})
+        rows = kortex.view(state)
+        self.assertEqual(kinds(rows), ["info", "answer"])
+        self.assertEqual(rows[0][1], "nextcloud did not start, so the agent cannot use it: MCP error -32000: "
+                                     "Connection closed<br>Check your network, then connect it again with patina ai "
+                                     "connect nextcloud, or in the agent's own settings.")
+        k, oc, _desk, _clock = new()
+        oc.failed_services = lambda: {"nextcloud": ""}
+        k.run("ask" + SEP + "what files are in my Nextcloud?", "")
+        oc.history, oc.state = [user("what files are in my Nextcloud?")], ("busy", "")
+        self.assertIn("info" + SEP + "service" + SEP + "nextcloud", [m[0] for m in k.match("kortex ›")])
+
+    def test_an_answer_written_only_in_the_thoughts_is_shown_as_the_answer(self):
+        thought = ("Calendar: in Thunderbird, New Calendar, On the Network, your Nextcloud address and the "
+                   "app password. Contacts: New Address Book, CardDAV, the same address. Both sync from then on.")
+        state = {"messages": [user("calendar into Thunderbird?"), assistant(reasoning(thought))],
+                 "status": ("idle", ""), "permissions": []}
+        rows = kortex.view(state, None, "opencode")
+        self.assertEqual(kinds(rows), ["answer", "continue"])
+        self.assertEqual(rows[0][1], kortex.markup(thought) + "<br>" + kortex.THOUGHT_ONLY)
+        self.assertEqual(rows[1][0], "continue" + SEP + "calendar into Thunderbird?")  # and asks again
+        self.assertEqual(kortex.ending(state["messages"]),
+                         ("kortex answered", kortex.head(thought, kortex.MAX_NOTE - len(kortex.THOUGHT_ONLY) - 1)
+                          + "\n" + kortex.THOUGHT_ONLY))
+        # a thought that plans, or announces more, is no answer
+        for planning in ("The user is asking", "x" * 200 + ". Let me check the calendar first:"):
+            state["messages"][1] = assistant(reasoning(planning))
+            self.assertTrue(kortex.view(state)[0][1].startswith(kortex.NO_ANSWER), planning)
+
+    def test_the_steps_so_far_are_named_in_words(self):
+        steps = [tool("nextcloud_nc_webdav_list_directory", path="/"), tool("invalid", tool="x"),
+                 tool("nextcloud_nc_webdav_write_file", "error", path="/a.md", content="x"),
+                 tool("read", filePath="/etc/x"), tool("bash", command="ls"),
+                 tool("crm_list_customers", "running")]
+        state = busy(*steps)
+        self.assertEqual(kortex.done_so_far(state["messages"]),
+                         "Done so far: nextcloud: webdav list directory · nextcloud: webdav write file (failed) · "
+                         "read a file · ls")
+        self.assertEqual(kortex.done_so_far(busy(tool("crm_list_customers", "running"))["messages"]), "No steps yet")
+        # Hermes' own tools are its own, its services' are mcp_<service>_<tool>
+        hermes = kortex.hermes_messages([{"role": "user", "content": "x"}, {"role": "assistant", "tool_calls": [
+            {"id": "c1", "function": {"name": "read_file", "arguments": "{}"}},
+            {"id": "c2", "function": {"name": "mcp_tracker_list_issues", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "{}"}, {"role": "tool", "tool_call_id": "c2", "content": "{}"}],
+            {})
+        self.assertEqual(kortex.done_so_far(hermes), "Done so far: read a file · tracker: list issues")
+        # what ran before a Deny, in the same words, a failed one marked so
+        no = tool("nextcloud_nc_webdav_delete_resource", "error", path="/x")
+        no["state"]["error"] = "The user rejected permission to use this specific tool call."
+        messages = [user("x"), assistant(text("I'll tidy up."), tool("invalid"),
+                                         tool("nextcloud_nc_webdav_list_directory", path="/", scope=""),
+                                         tool("bash", "error", command="false"), no)]
+        self.assertEqual(kortex.answer_of(messages)[1], "What ran before it: nextcloud: webdav list directory "
+                                                        "(path=/) · false (failed)")
+
+    def test_a_service_s_row_leaves_out_what_is_empty_and_says_what_a_link_or_delete_means(self):
+        call = tool("nextcloud_nc_webdav_write_file", "running", path="/Notes/launch.md",
+                    content="# Launch Decisions\n" + "x" * 200, if_match="None", scope="")
+        call["callID"] = "call_1"
+        asked = dict(PERMISSION, permission="nextcloud_nc_webdav_write_file", patterns=["*"], always=["*"],
+                     tool={"messageID": "msg_1", "callID": "call_1"})
+        state = {"messages": [user("x"), assistant(call)], "status": ("busy", ""), "permissions": [asked]}
+        said = asks(state)
+        self.assertTrue(said.startswith("Allow nextcloud: webdav write file (path=/Notes/launch.md, "
+                                        "content=# Launch Decisions xxx"), said)
+        self.assertNotIn("if_match", said)
+        self.assertNotIn("scope", said)
+        self.assertLess(len(said), 160)  # the content cut short
+        link = "Anyone who gets the link can open what it shares, until the share is removed."
+        for name, line in (("nc_share_create_public_link", link),
+                           ("nc_webdav_delete_resource", "You may not be able to undo this.")):
+            state["permissions"] = [dict(asked, permission="nextcloud_" + name)]
+            self.assertTrue(asks(state).endswith("<br>" + line), name)
+        state["permissions"] = [dict(asked, permission="nextcloud_nc_webdav_read_file")]
+        self.assertNotIn("<br>", asks(state))
+
+    def test_a_retry_names_the_ai_provider(self):
+        self.assertEqual(kortex.retry_words("Rate limit exceeded: 100/minute · try 2", "Mistral"),
+                         "Your AI provider (Mistral): Rate limit exceeded: 100/minute · try 2")
+        self.assertEqual(kortex.retry_words("ECONNREFUSED · try 2", "Mistral"),
+                         "Can't reach your AI provider (Mistral) · try 2 · patina ai login checks it")
+
+    def test_the_row_of_a_request_left_switches_to_it(self):
+        k, oc, _desk, _clock = new()
+        histories = {"ses_1": [user("tidy my cloud")], "ses_2": [user("what is 3+3?")]}
+        oc.messages, oc.status = histories.get, (lambda s: ("busy", ""))
+        k.run("ask" + SEP + "tidy my cloud", "")
+        k.run("ask" + SEP + "what is 3+3?", "")
+        oc.pending = [dict(PERMISSION, sessionID="ses_1")]
+        k.tick()
+        row = next(m for m in k.match("kortex ›") if m[0].startswith("session" + SEP))
+        k.run(row[0], "")
+        self.assertEqual((k.session, k.request, k.earlier_asks), ("ses_1", "tidy my cloud", {}))
+        self.assertEqual(kinds(k.match("kortex ›"))[:2], ["permission", "allow"])  # its rows answer it

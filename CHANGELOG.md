@@ -5,10 +5,51 @@ What changed in each release of kortex. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). patina pins a release in its
 `manifest/upstream.yaml`; the next `patina update` installs it where an AI agent is on.
 
-## [Unreleased]
+## [0.11.0] - 2026-11-30
+
+The fixes of patina's test round of 30 November 2026 (`docs/test-round.md` in patina).
+
+### Security
+
+- `ps` with BSD's `e` (`ps e`, `ps eww`, `ps -o args= e`) asks every time, also after
+  Allow the rest of this task, as "Shows other programs' passwords and keys": it
+  printed the environment of the agent's own programs, with the token of a connected
+  service in it, and the token went to the model's provider.
+- Always is no longer offered for `ps`, `findmnt`, `apt-cache` or `git status`: its
+  rule lets any arguments through, and `ps e` shows tokens, `findmnt -F` and
+  `apt-cache -c` print a file they are given, and `git status` runs the programs a
+  repository's settings name (`core.fsmonitor`). `findmnt -F`, `apt-cache -c`,
+  `git status`, `git diff` and `git log` no longer read "Only looks".
+
+### Added
+
+- A connected service that did not start is said in the conversation, with its
+  error: "nextcloud did not start, so the agent cannot use it", then check your
+  network and connect it again (`patina ai connect nextcloud`). The agent answered
+  without it, with advice of its own making, and nothing said the service was down.
+- A request of another conversation that waits for your answer has a row in the
+  palette, "Another request waits for your answer: …", whose Enter switches to it.
+  Its notification has Allow this once and Don't, stop here, as the current one's
+  has, and no longer Show alone.
 
 ### Fixed
 
+- A service's tool is read by the verbs anywhere in its name: every Nextcloud tool
+  (`nc_webdav_read_file`, `nc_webdav_delete_resource`) was "Changes something in
+  nextcloud", a read and a delete alike. `nc_shopping_list_delete_list` deletes, and
+  `nc_shopping_list_add_item` changes.
+- An answer the model wrote only in its thoughts is shown as the answer, with a line
+  that says so and Ask again under it, where it read "The agent stopped without an
+  answer". A short thought that only plans still says that.
+- "Done so far" and "What ran before it" name the steps in words ("read a file",
+  "nextcloud: webdav list directory"), mark a step that failed, and leave out opencode's
+  `invalid` and a step still running.
+- A service's row leaves out what is empty (`scope=`, `if_match=None`) and cuts a
+  file's content short, and a public link or a deletion has a line that says what it
+  means: anyone who gets the link can open what it shares; you may not be able to undo
+  a deletion. The service's short word before each tool (`nc`) is left out.
+- A retry says whose limit it is: "Your AI provider (Mistral): Rate limit exceeded",
+  where it read as the limit of the service the request was about.
 - The palette no longer shows no rows for the moment between the agent taking a
   request and saying that it works on it: "Working · 0 s" stays. Found while the
   README's demo was recorded again, which now shows 0.10.0.

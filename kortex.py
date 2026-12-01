@@ -40,7 +40,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 SERVICE = "io.github.patina_os.kortex"
 OBJECT_PATH = "/runner"
 IFACE = "org.kde.krunner1"
@@ -96,15 +96,18 @@ ASKING_TWO = frozenset({"install", "installiere"})
 # these writes a file, prints one's content (cat, head and grep would read the secrets
 # opencode's read tool keeps back) or changes the system. Not du or wc either: given
 # `--files0-from`, they print the lines of a file, a private key, in their errors (the
-# test round of 25 November 2026). A command of two words is one of opencode's rules of
-# two words ("git status *").
+# test round of 25 November 2026). Nor ps, findmnt, apt-cache or git status (the test
+# round of 30 November 2026): `ps e` prints other programs' environments, the token a
+# connected service is given among them; `findmnt -F` and `apt-cache -c` print a file
+# they are given; and git status runs the programs a repository's settings name
+# (core.fsmonitor). A command of two words is one of opencode's rules of two words
+# ("systemctl status *").
 LOOK_ONLY = frozenset({
-    "df", "free", "lsblk", "findmnt", "uname", "uptime", "whoami", "id", "locale",
+    "df", "free", "lsblk", "uname", "uptime", "whoami", "id", "locale",
     "lscpu", "lsusb", "lspci", "lsmod", "nproc", "ls", "stat", "pwd", "which", "type",
-    "ps", "pgrep", "ss", "realpath", "basename", "dirname", "readlink",
-    "apt-cache", "dpkg-query", "systemctl status", "systemctl is-active",
+    "pgrep", "ss", "realpath", "basename", "dirname", "readlink",
+    "dpkg-query", "systemctl status", "systemctl is-active",
     "systemctl is-enabled", "systemctl list-units", "systemctl list-timers",
-    "git status",
 })
 
 # The kinds of step besides bash for which Always may be offered: opencode's tools that
@@ -161,6 +164,7 @@ LOOKS_AT_SERVICES = frozenset({"status", "is-active", "is-enabled", "is-failed",
                                "list-unit-files", "list-sockets", "list-dependencies", "list-jobs", "list-sessions",
                                "list-users", "show", "show-session", "show-user", "user-status", "session-status",
                                "cat", "help", "get-default"})
+
 # A file there is a service, a timer, an autostart entry or a cron job.
 SERVICE_PATHS = re.compile(r"systemd/(user|system)|/autostart\b|/cron|/etc/init\.d|\.(service|timer|socket|path)$")
 STOPS = frozenset({"kill", "pkill", "killall", "xkill", "skill"})
@@ -171,9 +175,16 @@ CHANGES_NETWORK = frozenset({"up", "down", "add", "delete", "del", "modify", "mo
                              "renew", "reconfigure", "forget", "import"})
 FILES = frozenset({"mkdir", "touch", "cp", "mv", "ln", "chmod", "chown", "tar", "unzip", "zip", "gzip", "gunzip",
                    "install", "rsync", "patch", "tee", "split", "xdg-user-dirs-update"})
-# What only looks, for the line over a row (Always is LOOK_ONLY's)
+# What only looks, for the line over a row (Always is LOOK_ONLY's); ps, findmnt and
+# apt-cache only when they are not given what prints more (`looks_more`)
 LOOKS = frozenset({w for w in LOOK_ONLY if " " not in w} | {"du", "wc", "cat", "head", "tail", "grep", "egrep",
-                                                           "fgrep", "rg", "echo", "printf", "test", "[", "[["})
+                                                           "fgrep", "rg", "echo", "printf", "test", "[", "[[", "ps",
+                                                           "findmnt", "apt-cache"})
+# ps's options that take the next word as their value (`-o pid,etime`), whose letters are
+# no BSD modifier
+PS_VALUED = frozenset({"-o", "-O", "-u", "-U", "-g", "-G", "-p", "-q", "-C", "-t", "-s", "--format", "--pid",
+                       "--ppid", "--user", "--group", "--sort", "--cols", "--columns", "--rows", "--lines",
+                       "--width", "--sid", "--tty"})
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
 INTERPRETERS = frozenset({"python", "python3", "perl", "ruby", "node", "php", "lua"})
 # The shell's own words before a program, words that run nothing, and heads of a loop
@@ -199,6 +210,7 @@ PARTS = re.compile(r"&&|\|\||\|&|[;|\n]|(?<![<>&])&(?![<>&])")
 HIDES = re.compile(r"\$\(|`|<\(|>\(|\b(eval|xargs|exec)\b|\b(ba|z|da|k)?sh\s+(-\w+\s+)*-\w*c\b|\s-(exec|execdir|ok|okdir)\b")
 HELD_KINDS = (("deletes", "Deletes"), ("installs", "Installs or removes software"), ("services", "Changes a service"),
               ("stops", "Stops a program"), ("overwrites", "Can overwrite a file"),
+              ("secrets", "Shows other programs' passwords and keys"),
               ("hides", "Runs a command that can do more than it says"), ("unreadable", "Runs a command kortex cannot read"))
 OTHER_KINDS = (("network", "Changes your network"), ("files", "Creates or changes files"), ("runs", "Runs a command"),
                ("looks", "Only looks"))
@@ -206,14 +218,49 @@ OTHER_KINDS = (("network", "Changes your network"), ("files", "Creates or change
 # the same, in the same words.
 STILL_ASKS = ("Still asks: deleting, running as root, installing software, changing or enabling a service, "
               "and the connected services' changes")
-# The verbs of a service's tools (MCP) that read, and those that delete
+# The verbs of a service's tools (MCP) that read, those that delete and those that
+# change. A tool's name may start with its server's own words (nextcloud-mcp-server's
+# `nc_webdav_read_file`) and hold a noun that is a verb too (`nc_shopping_list_add_item`),
+# so each word of the name is looked at: a delete anywhere deletes, a change anywhere
+# changes, and a read without either reads. A name with none of them changes.
 SERVICE_READS = frozenset({"list", "get", "search", "read", "find", "query", "fetch", "view", "show", "describe",
-                           "count", "lookup"})
-SERVICE_DELETES = frozenset({"delete", "remove", "archive", "trash", "destroy", "drop", "purge", "clear"})
+                           "count", "lookup", "download", "export", "status", "info", "stat", "stats"})
+SERVICE_DELETES = frozenset({"delete", "remove", "archive", "trash", "destroy", "drop", "purge", "clear", "erase",
+                             "wipe", "empty", "unlink", "revoke"})
+SERVICE_CHANGES = frozenset({"create", "add", "new", "update", "edit", "set", "write", "put", "post", "patch",
+                             "upload", "move", "rename", "copy", "send", "toggle", "mark", "unmark", "assign",
+                             "unassign", "save", "insert", "append", "replace", "import", "restore", "lock", "unlock",
+                             "close", "reopen", "complete", "invite", "publish", "comment", "reply", "merge",
+                             "approve", "upsert", "sync", "run", "execute", "trigger", "start", "stop", "enable",
+                             "disable", "apply", "change", "modify", "make", "unshare", "favorite", "check",
+                             "star", "uncheck", "tick", "untick", "commit", "push", "transfer", "convert", "mkdir"})
 # opencode's own tools; any other tool that asks is a connected service's (MCP).
 OWN_KINDS = frozenset({"bash", "edit", "write", "patch", "multiedit", "read", "glob", "grep", "list", "webfetch",
                        "websearch", "codesearch", "external_directory", "task", "todowrite", "question", "lsp",
                        "skill", "doom_loop"})
+
+
+def looks_more(name, args):
+    """True for a command that reads like looking but prints what it should not: `ps e` (BSD's e: every process's environment, tokens and
+    passwords among them), `findmnt -F file` and `apt-cache -c file` (any file, a
+    credentials file too)."""
+    if name == "ps":
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg in PS_VALUED or re.fullmatch(r"-[a-zA-Z]*[oOuUgGpqCts]", arg):  # -eo pid,etime
+                i += 2
+                continue
+            if not arg.startswith("-") and "=" not in arg and "e" in arg:
+                return True
+            i += 1
+        return False
+    if name == "findmnt":
+        return any(a == "--tab-file" or a.startswith("--tab-file=") or re.fullmatch(r"-[a-zA-Z]*F.*", a) for a in args)
+    if name == "apt-cache":
+        return any(a == "--config-file" or a.startswith("--config-file=") or re.fullmatch(r"-[a-zA-Z]*c.*", a)
+                   for a in args)
+    return False
 
 
 def without_heredocs(command):
@@ -318,21 +365,33 @@ def kinds_of(part):
         found.add("network")
     if name in FILES or name == "sed" and any(a.startswith(("-i", "--in-place")) for a in args):
         found.add("files")
+    if name == "ps" and looks_more(name, args):
+        found.add("secrets")
     if not found:
-        looks = (name in LOOKS or two in LOOK_ONLY or name in NETWORK or name in SERVICES
+        looks = (name in LOOKS and not looks_more(name, args) or two in LOOK_ONLY or name in NETWORK or name in SERVICES
                  or name in PACKAGES and (sub in LOOKS_AT_SOFTWARE or not sub and name in ("dpkg", "pacman")))
         found.add("looks" if looks else "runs")
     return found, root
 
 
+def tool_verbs(tool):
+    """The words of a service's tool's name, lower case: `nc_webdav_readFile {…}` is
+    nc, webdav, read, file; what follows the name (Hermes' gate gives what it is given
+    after it) is not the name."""
+    name = (tool.split() or [""])[0]
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    return [w for w in re.split(r"[_.\-]+", name.lower()) if w]
+
+
 def service_risk(service, tool):
-    """What a connected service's tool would do, from its verb: every one that asks is
-    held, a read too (patina lets the reads it knows of run without a question)."""
-    verb = re.split(r"[_.\-\s]", tool.strip(), maxsplit=1)[0].lower()
-    if verb in SERVICE_READS:
-        return f"Reads from {service}", True
-    if verb in SERVICE_DELETES:
+    """What a connected service's tool would do, from the verbs in its name: every one
+    that asks is held, a read too (patina lets the reads it knows of run without a
+    question)."""
+    verbs = set(tool_verbs(tool))
+    if verbs & SERVICE_DELETES:
         return f"Deletes in {service}", True
+    if verbs & SERVICE_READS and not verbs & SERVICE_CHANGES:
+        return f"Reads from {service}", True
     return f"Changes something in {service}", True
 
 
@@ -675,6 +734,10 @@ class Server:
         """Why the agent cannot answer at all, said before a request goes to it, or None:
         Hermes says a provider's error in its run, which kortex follows."""
 
+    def failed_services(self):
+        """The connected services (MCP servers) that did not start, with why, by name."""
+        return {}
+
     def stopped(self):
         """True when the server kortex started has exited since."""
         return self.process is not None and self.process.poll() is not None
@@ -834,6 +897,19 @@ class Opencode(Server):
                     self.request("POST", "/mcp", {"name": name, "config": config}, start=False)
         except (OSError, ValueError, AttributeError, AgentError) as e:
             log(f"MCP servers of {path} not added: {e}")  # opencode reports its own file's problems
+
+    def failed_services(self):
+        """The MCP servers opencode could not start (GET /mcp says `failed`), with its
+        error, by name: the agent then answered without the service, with advice of its
+        own making, and nothing said that the service was down."""
+        try:
+            found = self.request("GET", "/mcp", start=False) or {}
+        except AgentError:
+            return {}
+        if not isinstance(found, dict):
+            return {}
+        return {name: str(s.get("error") or "") for name, s in found.items()
+                if isinstance(s, dict) and s.get("status") == "failed"}
 
     def listen(self):
         """Follow the event stream of the server in use, in a thread of its own."""
@@ -1231,7 +1307,8 @@ def hermes_messages(found, run):
                     outcome = {}
                 failed = isinstance(outcome, dict) and (outcome.get("error") or outcome.get("exit_code") not in (None, 0))
                 status = "error" if failed else "completed"
-            parts.append({"type": "tool", "tool": function.get("name", "tool"), "state": {"status": status, "input": given}})
+            parts.append({"type": "tool", "tool": function.get("name", "tool"), "state": {"status": status, "input": given},
+                          "hermes": True})
         messages.append({"info": {"role": role}, "parts": parts})
     if run.get("status") == "failed":
         error = run.get("error") or run.get("last_error") or "the run failed"
@@ -1272,6 +1349,20 @@ def asking(text):
             or (len(words) >= 2 and first in ASKING_TWO))
 
 
+def given_words(given, most=60):
+    """What a tool is given, as "name=value" each: without what is empty or None (a
+    model sends `if_match="None"` and `scope=""`), and a long value, a file's content,
+    cut at `most` characters on one line."""
+    if not isinstance(given, dict):
+        return []
+    told = []
+    for k, v in given.items():
+        if not isinstance(v, (str, int, float, bool)) or isinstance(v, str) and v.strip().lower() in ("", "none", "null"):
+            continue
+        told.append(f"{k}={shorten_end(' '.join(str(v).split()), most)}")
+    return told
+
+
 def tool_line(part):
     """A step the agent took, on one line: the tool and what it was given."""
     state = part.get("state") or {}
@@ -1279,7 +1370,7 @@ def tool_line(part):
     detail = given.get("command") or given.get("filePath") or given.get("path") or given.get("url") or state.get("title") or ""
     if not detail and isinstance(given, dict):
         # A service's tool (MCP): what it was given says which issue or note it touched.
-        detail = shorten_end(", ".join(f"{k}={v}" for k, v in given.items() if isinstance(v, (str, int, float, bool))), 100)
+        detail = shorten_end(", ".join(given_words(given)), 100)
     line = " ".join(f"{part.get('tool', 'tool')} {detail}".splitlines()).rstrip()  # a heredoc's too
     if state.get("status") == "error":
         line += " (denied)" if denied(part) else " (failed)"
@@ -1349,14 +1440,25 @@ def why_stopped(messages, error):
             f"key with {LOGIN}.\n{words}")
 
 
-def retry_words(retry):
-    """Why the agent tries its provider again, in a few words: one it cannot reach says
-    so, and where to check it, at once; the provider's words, a line of 125 characters
-    the row cut, are the log's."""
+def provider_of(messages):
+    """The name of the AI provider that answered last in the conversation ("Mistral",
+    "Your own · api.example.eu"), or "" where the agent does not say (Hermes)."""
+    provider = next((m["info"].get("providerID") for m in reversed(messages)
+                     if m["info"].get("role") == "assistant" and m["info"].get("providerID")), "")
+    return known_provider_name(provider) if provider else ""
+
+
+def retry_words(retry, provider=""):
+    """Why the agent tries its provider again, in a few words, with whose words they
+    are: a limit said during a request to a connected service read as the service's
+    ("Rate limit exceeded: 100/minute" during a Nextcloud request). One it cannot reach
+    says so, and where to check it, at once; the provider's words, a line of 125
+    characters the row cut, are the log's."""
+    who = f"Your AI provider ({provider})" if provider else "Your AI provider"
     if not UNREACHABLE.search(retry):
-        return retry
+        return f"{who}: {retry}"
     tail = re.search(r" · ((?:next )?try [\d:]+)$", retry)
-    return "Can't reach the provider" + (f" · {tail.group(1)}" if tail else "") + " · patina ai login checks it"
+    return f"Can't reach {who[0].lower()}{who[1:]}" + (f" · {tail.group(1)}" if tail else "") + " · patina ai login checks it"
 
 
 # A model may end its turn after it thought, without a word or a step (Qwen 3.6 did it
@@ -1412,17 +1514,43 @@ def unfinished(words):
 
 
 def step_words(part):
-    """A step that ran, in a few words: its command, else the tool and what it was given."""
+    """A step that ran, in a few words: its command, else the tool in words and what it
+    was given, and whether it failed; None for one that is no step (`invalid`)."""
     command = ((part.get("state") or {}).get("input") or {}).get("command")
-    return head(" ".join(command.split()), 80) if isinstance(command, str) and command.strip() else tool_line(part)
+    if isinstance(command, str) and command.strip():
+        return head(" ".join(command.split()), 80) + how_it_went(part)
+    name = tool_words(part)
+    if not name:
+        return None
+    given = ", ".join(given_words((part.get("state") or {}).get("input") or {}, 40))
+    return name + (f" ({shorten_end(given, 80)})" if given else "") + how_it_went(part)
+
+
+def thought_of(messages):
+    """What the agent thought last in its reply, as it wrote it, or ""."""
+    return next((p.get("text", "").strip() for p in reversed(reply_parts(messages)) if p.get("type") == "reasoning"
+                 and p.get("text", "").strip()), "")
 
 
 def last_thought(messages):
     """What the agent thought last in its reply, on a line, or "": the list a model put
     only in its thoughts was lost behind "Done."."""
-    thought = next((p.get("text", "") for p in reversed(reply_parts(messages)) if p.get("type") == "reasoning"
-                    and p.get("text", "").strip()), "")
+    thought = thought_of(messages)
     return "Its last thought: " + head(" ".join(thought.split()), MAX_NOTE) if thought else ""
+
+
+# A model may write its whole answer into its thoughts and end its turn (the test round
+# of 30 November 2026: the steps to a calendar in Thunderbird, under "stopped without an
+# answer"). A thought that long and that does not announce more is shown as the answer,
+# with this under it; a short one ("The user is asking") is no answer.
+THOUGHT_ONLY = "The agent wrote this only in its thoughts, not as its answer. If it is not what you asked, ask again."
+THOUGHT_ANSWER = 160  # characters from which a thought may be the answer
+
+
+def thought_answer(messages):
+    """The agent's last thought when it reads as its answer (THOUGHT_ONLY), else ""."""
+    thought = thought_of(messages)
+    return thought if len(thought) >= THOUGHT_ANSWER and not unfinished(thought) else ""
 
 
 def answer_of(messages):
@@ -1440,7 +1568,8 @@ def answer_of(messages):
     last = max((i for i, p in enumerate(parts) if p["type"] == "tool"), default=-1)
     after = [p["text"].strip() for p in parts[last + 1:]]
     if parts and parts[-1]["type"] == "tool" and denied(parts[-1]):
-        ran = [step_words(p) for p in parts[:-1] if p["type"] == "tool" and (p.get("state") or {}).get("status") == "completed"]
+        ran = [w for w in (step_words(p) for p in parts[:-1] if p["type"] == "tool"
+                           and (p.get("state") or {}).get("status") in ("completed", "error")) if w]
         before = ["What ran before it: " + ("… · " if len(ran) > 4 else "") + " · ".join(ran[-4:])] if ran else []
         return said[-1:] + before + [DENIED]
     if error == "Aborted":
@@ -1448,7 +1577,8 @@ def answer_of(messages):
     if cut_off(messages):
         return [CUT_OFF] + said[-1:]
     if not said and not steps:
-        return [NO_ANSWER]
+        thought = thought_answer(messages)
+        return [thought, THOUGHT_ONLY] if thought else [NO_ANSWER]
     if after:
         return after + ([UNFINISHED] if unfinished(after[-1]) else [])
     if said:  # it said what it would do, then took a step, and ended without a word
@@ -1487,7 +1617,7 @@ def reply_of(messages):
         if part.get("type") == "text" and not part.get("synthetic") and not part.get("ignored"):
             if part.get("text", "").strip():
                 said.append(part["text"].strip())
-        elif part.get("type") == "tool" and not composing(part):
+        elif part.get("type") == "tool" and not composing(part) and part.get("tool") not in NOT_A_STEP:
             steps.append(tool_line(part))
     for message in messages[last_user(messages) + 1:]:
         info = message["info"]
@@ -1615,10 +1745,25 @@ def asking_html(p, messages):
         # the command reaches outside the home folder: where, then the command
         told = f"{asks(p)} ({', '.join(p.get('patterns') or [])}): {what}"
     words = explained(p, messages)
+    note = service_note(p)
+    note = "<br>" + markup(note) if note else ""
     if not words:
-        return markup("Allow " + told)
+        return markup("Allow " + told) + note
     step = what if p.get("permission") in ("bash", None) else told[:1].upper() + told[1:]
-    return "Allow: " + rich(gist(words)) + "<br>" + markup(step)
+    return "Allow: " + rich(gist(words)) + "<br>" + markup(step) + note
+
+
+def service_note(p):
+    """One plain line under a service's step that a user may not see the weight of: a
+    public link, a deletion. "" for any other."""
+    if not is_service_tool(p):
+        return ""
+    verbs = set(tool_verbs(p["permission"].split("_", 1)[1]))
+    if verbs & SERVICE_DELETES:
+        return "You may not be able to undo this."
+    if "public" in verbs or {"share", "link"} <= verbs or "publish" in verbs:
+        return "Anyone who gets the link can open what it shares, until the share is removed."
+    return ""
 
 
 def replied(messages, request):
@@ -1783,8 +1928,7 @@ def asked_for(p, messages=()):
         return "\n".join([str(meta["filepath"])] + changed_lines(meta.get("diff")))
     patterns = p.get("patterns") or []
     if patterns in ([], ["*"]):
-        given = tool_input(p, messages)
-        told = ", ".join(f"{k}={v}" for k, v in given.items() if isinstance(v, (str, int, float, bool)))
+        told = ", ".join(given_words(tool_input(p, messages)))
         if told:
             return shorten_end(told, 300)
     return ", ".join(patterns) or p.get("permission", "")
@@ -1814,8 +1958,7 @@ def asks(p):
     if kind in ASKS:
         return ASKS[kind]
     if is_service_tool(p):
-        service, tool = kind.split("_", 1)
-        return f"{service}: {tool.replace('_', ' ')}"
+        return service_words(*kind.split("_", 1))
     return kind
 
 
@@ -1856,15 +1999,70 @@ def step_name(command):
     return (f"{first} " if root and first in ROOT else "") + (name or first)
 
 
+# The agents' own tools in words, for the steps they took ("read a file"); opencode's
+# by their ids, Hermes' by its names. opencode's `invalid` is a call the model got wrong,
+# not a step.
+OWN_WORDS = {"read": "read a file", "glob": "look for files", "grep": "search files", "list": "look at a folder",
+             "edit": "change a file", "multiedit": "change a file", "patch": "change files", "write": "write a file",
+             "webfetch": "read a web page", "websearch": "search the web", "codesearch": "search code",
+             "task": "a part of the work", "todowrite": "a to-do list", "todoread": "a to-do list",
+             "question": "a question to you", "lsp": "look up code", "skill": "a skill", "bash": "a command",
+             "external_directory": "outside your home folder"}
+HERMES_WORDS = {"read_file": "read a file", "write_file": "write a file", "search_files": "search files",
+                "patch": "change a file", "terminal": "a command", "web_search": "search the web",
+                "web_extract": "read a web page", "execute_code": "run code", "todo": "a to-do list",
+                "clarify": "a question to you", "delegate_task": "a part of the work"}
+NOT_A_STEP = frozenset({"invalid"})
+
+
+def service_words(service, tool):
+    """A connected service's tool in words: "nextcloud: webdav list directory" for
+    nextcloud's `nc_webdav_list_directory`, without the short word for the service its
+    server puts before every tool (nc, gh)."""
+    words = tool_verbs(tool)
+    letters = iter(service.lower())
+    verbs = SERVICE_READS | SERVICE_DELETES | SERVICE_CHANGES
+    if len(words) > 1 and len(words[0]) <= 3 and words[0] not in verbs and all(c in letters for c in words[0]):
+        words = words[1:]
+    return f"{service}: {' '.join(words) or tool}"
+
+
+def tool_words(part):
+    """A tool the agent used, in words, or None for one that is no step (`invalid`)."""
+    name = str(part.get("tool") or "step")
+    if part.get("hermes"):
+        if name.startswith("mcp_") and "_" in name[4:]:
+            return service_words(*name[4:].split("_", 1))
+        return HERMES_WORDS.get(name, name.replace("_", " "))
+    if name in NOT_A_STEP:
+        return None
+    if name in OWN_WORDS:
+        return OWN_WORDS[name]
+    if "_" in name:
+        return service_words(*name.split("_", 1))
+    return name
+
+
+def how_it_went(part):
+    """" (failed)" or " (denied)" after a step that did not go through, else ""."""
+    if (part.get("state") or {}).get("status") != "error":
+        return ""
+    return " (denied)" if denied(part) else " (failed)"
+
+
 def done_so_far(messages, most=6):
-    """The steps the agent took for this request, each in a word: a command's program,
-    else the tool."""
+    """The steps the agent took for this request, each in a word or a few: a command's
+    program, else the tool in words, and a step that failed marked so. A step still
+    running is not done yet: the status row says what the agent does."""
     names = []
     for part in reply_parts(messages):
-        if part.get("type") != "tool" or composing(part):
+        state = part.get("state") or {}
+        if part.get("type") != "tool" or composing(part) or state.get("status") in ("pending", "running"):
             continue
-        command = ((part.get("state") or {}).get("input") or {}).get("command")
-        names.append(step_name(command) if isinstance(command, str) and command.split() else str(part.get("tool", "step")))
+        command = (state.get("input") or {}).get("command")
+        name = step_name(command) if isinstance(command, str) and command.split() else tool_words(part)
+        if name:
+            names.append(name + how_it_went(part))
     if not names:
         return "No steps yet"
     return "Done so far: " + ("… · " if len(names) > most else "") + " · ".join(names[-most:])
@@ -1931,6 +2129,10 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
             told = f"{label} · {about[i]}" if i < len(about) and about[i] else label
             matches.append(match(SEP.join(("option", q["id"], str(q["index"]), label)), told, "dialog-ok-apply",
                                  0.78 - i * 0.001, "Enter answers with this"))
+    for name, why in sorted((state.get("failed") or {}).items()):
+        # a service that did not start: the agent answers without it
+        matches.append(match("info" + SEP + "service" + SEP + name, SERVICE_DOWN.format(
+            name=name, why=f": {why}" if why else ""), "dialog-warning", 0.72, "A connected service", (), True))
     status, retry = state["status"]
     cutting = cut_off(state["messages"])
     if cutting and not cut and status == "idle":
@@ -1949,7 +2151,7 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
         took = f"{len(steps)} step{'s' if len(steps) > 1 else ''} so far" if steps else ""
         if status == "retry":
             line = "Retrying" + (f" · {seconds(elapsed)}" if elapsed is not None else "")
-            line += f" · {retry_words(retry)}" if retry else ""
+            line += f" · {retry_words(retry, provider_of(state['messages']))}" if retry else ""
         else:
             thinking, words = latest_of(state["messages"])
             line = ("Thinking" if thinking else "Working") + (f" · {seconds(elapsed)}" if elapsed is not None else "")
@@ -1982,6 +2184,15 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
         matches.append(match(("continue" + SEP + request) if request else "answer", NOT_TAKEN, "dialog-warning", 0.7,
                              (agent + " · " if agent else "") + ("Enter asks again" if request else "Ask again"), (),
                              True))
+    elif (not said and not steps and replied(state["messages"], "") and not cutting and not error
+          and thought_answer(state["messages"])):
+        # its answer was in its thoughts: shown as the answer, said so, and a row to ask again
+        shown = shorten("\n".join(answer_of(state["messages"])))
+        matches.append(match("answer", rich(shown), ICON, 0.7, (agent + " · " if agent else "") + "Enter copies",
+                             ["copy", "terminal"], True, styled=True))
+        request = asked_last(state["messages"])
+        if request:
+            matches.append(match("continue" + SEP + request, "Ask again", ICON, 0.685, "Enter asks it again"))
     elif not said and not steps and replied(state["messages"], "") and not cutting and not error:
         # it thought, and stopped: Enter asks the same again
         request = asked_last(state["messages"])
@@ -2012,6 +2223,13 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
     return matches
 
 
+# A connected service whose server did not start (the test round of 30 November 2026:
+# Nextcloud's, "Connection closed", and the agent's answer advised a client patina does
+# not install)
+SERVICE_DOWN = ("{name} did not start, so the agent cannot use it{why}\nCheck your network, then connect it again "
+                "with patina ai connect {name}, or in the agent's own settings.")
+
+
 def asked_last(messages):
     """The user's last request in the conversation, as they wrote it."""
     i = last_user(messages)
@@ -2036,7 +2254,7 @@ def ending(messages):
         return f"{NAME} stopped", NO_ANSWER + " Show opens the conversation, to ask again."
     if end == DENIED:
         return f"{NAME} answered", DENIED
-    if end in (UNFINISHED, STOPPED):
+    if end in (UNFINISHED, STOPPED, THOUGHT_ONLY):
         before = answer[-2] if len(answer) > 1 else ""
         body = (head(before, MAX_NOTE - len(end) - 1) + "\n" if before else "") + end
         return (f"{NAME} stopped" if end == STOPPED else f"{NAME} answered"), body
@@ -2134,6 +2352,7 @@ class Kortex:
         # from the list) while the agent worked on them: (request, asked_at) by session,
         # until the agent has replied; a notification says so then.
         self.earlier = {}
+        self.earlier_asks = {}  # the steps that ask in those conversations: their session, by request id
         self.rest = None  # the conversation whose request the user allowed the rest of
         self.ran = []  # what ran on that yes, without a row of its own, for the answer to say
         self.asks = {}  # the notification that asks, by the step's request id or the question's (id, index)
@@ -2367,6 +2586,7 @@ class Kortex:
                                  self.problem_was + (" · Enter asks again" if again else ""), (), True))
             if needs_login(self.problem):
                 matches.append(match("login", LOGIN_ROW[0], "dialog-password", 0.94, LOGIN_ROW[1]))
+        matches += self.earlier_waiting()
         if self.waiting:
             return matches + [self.waiting_match()]
         if not self.session:
@@ -2413,6 +2633,7 @@ class Kortex:
                 return None
             self.agent.add_services()
             return {
+                "failed": self.agent.failed_services() if hasattr(self.agent, "failed_services") else {},
                 "messages": self.agent.messages(session),
                 "status": self.agent.status(session),
                 "permissions": self.agent.permissions(session),
@@ -2611,7 +2832,7 @@ class Kortex:
                 def read(messages, error):
                     if messages is not None:
                         said, steps, stopped = reply_of(messages)
-                        self.desktop.copy("\n".join(said) or stopped or "\n".join(steps))
+                        self.desktop.copy("\n".join(said) or stopped or thought_answer(messages) or "\n".join(steps))
                     self.failed(None, error, "Not copied")
 
                 self.work(lambda: self.agent.messages(session), read)
@@ -2708,7 +2929,12 @@ class Kortex:
         that asks for a step also takes its answer, with KRunner left closed."""
         if action in ("allow-once", "rest", "deny"):
             request = next((r for r, n in self.asks.items() if n == note), None)
-            if request:
+            if request and request in self.earlier_asks:  # a step of a conversation left
+                self.last_activity = self.now()
+                del self.earlier_asks[request]
+                if action in REPLIES:
+                    self.reply(None, request, action)
+            elif request:
                 self.last_activity = self.now()
                 self.answer_step(request, action)
             return
@@ -2733,6 +2959,7 @@ class Kortex:
         self.remember()
         self.rest, self.ran, self.cut_fetches = None, [], 0
         self.request, self.asked_at = self.earlier.pop(session, ("", None))
+        self.forget_earlier_asks(session)  # its steps are this conversation's rows now
         self.told, self.followed, self.put_off = 0, False, False
 
     def notify(self, summary, body, replaces=0, transient=False, follows=False, session=None, asks=None, actions=(),
@@ -2796,7 +3023,7 @@ class Kortex:
             # notification that stays in the history; "working on it" said nothing of it
             # for over a minute.
             self.put_off = True
-            self.notify(f"{NAME} waits for the provider", f"{retry_words(why)}\n{self.request}\nIt tries again by "
+            self.notify(f"{NAME} waits for the provider", f"{retry_words(why, provider_of(state['messages']))}\n{self.request}\nIt tries again by "
                         "itself. Show opens the conversation, where Stop ends it.", max(self.told, 0), follows=True)
             return
         if self.shown is None and not self.told and self.now() - self.asked_at >= TELL_AFTER:
@@ -2819,22 +3046,49 @@ class Kortex:
             def fetched(state, error, session=session, request=request):
                 if error:
                     return  # asked again on the next tick
-                if state is None:
+                if state is None or session not in self.earlier:  # dropped, or shown again meanwhile
                     self.earlier.pop(session, None)
+                    self.forget_earlier_asks(session)
                     return
-                for p in state["permissions"]:
+                waiting = [p for p in state["permissions"] if p["id"] not in self.replied]
+                self.forget_earlier_asks(session)
+                for p in waiting:
+                    self.earlier_asks[p["id"]] = session
                     if p["id"] not in self.notified:
                         self.notified.add(p["id"])
-                        self.notify(f"{NAME} asks first", markup(head(request, 60)) + "<br>"
-                                    + asking_html(p, state["messages"]), session=session, styled=True)
+                        # answered where it is, as the current conversation's: a held step
+                        # offers no yes for the rest, and this one is no current task
+                        self.notify(f"{NAME} asks first · {risk(p)[0]}", markup(head(request, 60)) + "<br>"
+                                    + asking_html(p, state["messages"]), session=session, styled=True,
+                                    asks=p["id"], actions=[("allow-once", ALLOW_ONCE), ("deny", DENY)])
                 if (replied(state["messages"], request)
                         and (reply_of(state["messages"])[2] or state["status"][0] == "idle")):
                     self.earlier.pop(session, None)
+                    self.forget_earlier_asks(session)
                     summary, body = ending(state["messages"])
                     log(f"{summary} in an earlier conversation")
                     self.notify(summary, markup(head(request, 60)) + "<br>" + rich(body), session=session, styled=True)
 
             self.work(fetch, fetched, "earlier" + SEP + session)
+
+    def forget_earlier_asks(self, session):
+        """The steps of a conversation left that asked are no longer waited for there."""
+        for request in [r for r, s in self.earlier_asks.items() if s == session]:
+            del self.earlier_asks[request]
+
+    def earlier_waiting(self):
+        """The rows of requests in conversations left that wait for a yes: Enter switches
+        to the conversation, where the step's rows answer it. A request waiting there
+        was seen nowhere in the palette (the test round of 30 November 2026)."""
+        rows, seen = [], set()
+        for session in self.earlier_asks.values():
+            if session in seen or session not in self.earlier:
+                continue
+            seen.add(session)
+            request = self.earlier[session][0]
+            rows.append(match("session" + SEP + session, f"Another request waits for your answer: {head(request, 60)}",
+                              "dialog-warning", 0.96 - len(rows) * 0.001, "Enter switches to it"))
+        return rows
 
     def tick(self):
         """Every REFRESH_MS: ask the agent for news; while KRunner shows kortex's matches
