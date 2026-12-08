@@ -1728,11 +1728,13 @@ def last_user(messages):
     return max((i for i, m in enumerate(messages) if m["info"].get("role") == "user"), default=-1)
 
 
-def answered_meanwhile(messages):
+def answered_meanwhile(messages, ended=False):
     """The conversation up to the last request, when the agent was still answering the
     one before as the last was sent (opencode queues a follow-up and ends that answer
     first), else None: what is read after the last request alone showed "Nothing said
-    yet" for a minute while that answer streamed, and it was never shown."""
+    yet" for a minute while that answer streamed, and it was never shown. `ended`: only
+    once that answer is stamped complete, after the last request: one cut off long ago
+    has no stamp either."""
     i = last_user(messages)
     before = messages[:i] if i > 0 else []
     last = next((j for j in range(len(before) - 1, -1, -1) if before[j]["info"].get("role") == "assistant"), None)
@@ -1740,7 +1742,7 @@ def answered_meanwhile(messages):
         return None
     asked = (messages[i]["info"].get("time") or {}).get("created")
     times = before[last]["info"].get("time")
-    if not asked or not isinstance(times, dict) or times.get("completed") and times["completed"] < asked:
+    if not asked or not isinstance(times, dict) or (times.get("completed") or (0 if ended else asked)) < asked:
         return None
     return before
 
@@ -2457,7 +2459,7 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
     elif said or steps or cutting or error:
         took = f" · {len(steps)} step{'s' if len(steps) > 1 else ''}" if steps else ""
         said = "\n".join(answer_of(state["messages"]))
-        before = answered_meanwhile(state["messages"])
+        before = answered_meanwhile(state["messages"], ended=True)
         if before is not None:  # the answer to the request before, which ended after this one was sent
             said = "\n".join(answer_of(before)) + f"\n\n**To “{head(asked_last(state['messages']), 60)}”:**\n" + said
         shown = shorten(said)
@@ -2507,7 +2509,7 @@ def ending(messages, meanwhile=True):
     and body. Its last words, not the steps it took: after a task they say how it went,
     and a plain answer is its last words anyway. Cut at a word's end. The answer to the
     request before comes first when it ended after this one was sent (`meanwhile`)."""
-    before = answered_meanwhile(messages) if meanwhile else None
+    before = answered_meanwhile(messages, ended=True) if meanwhile else None
     if before is not None:
         summary, body = ending(messages, False)
         return summary, head(ending(before, False)[1], MAX_NOTE // 2) + "\n" + body
@@ -3076,7 +3078,7 @@ class Kortex:
             self.put_off, self.retrying_since = False, None
             self.sends += 1
             mine, at = self.sends, self.asked_at
-            if kind == "ask" or not self.session:
+            if kind == "ask":
                 self.last_new = mine
             log(f"asking {self.agent.title}" + (" in the conversation" if kind == "continue" else ""))
 

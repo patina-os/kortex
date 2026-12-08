@@ -2973,9 +2973,11 @@ class TestRoundOf8December(unittest.TestCase):
         [answer, *_] = kortex.view(state)
         self.assertEqual(answer[1], "Word one. Word two.<br><br><b>To “and in short?”:</b><br>It compresses memory.")
         self.assertEqual(kortex.ending(state["messages"]), ("kortex answered", "Word one. Word two.\nIt compresses memory."))
-        # an answer that ended before the follow-up was sent is the earlier one's, as ever
-        first["info"]["time"]["completed"] = 1500
-        self.assertEqual(kortex.view(state)[0][1], "It compresses memory.")
+        # an answer that ended before the follow-up was sent is the earlier one's, as ever,
+        # and so is one cut off without a stamp
+        for completed in (1500, None):
+            first["info"]["time"]["completed"] = completed
+            self.assertEqual(kortex.view(state)[0][1], "It compresses memory.")
 
     def test_a_busy_agent_is_asked_again_for_a_minute(self):
         # "The agent is not reachable" while opencode ran at full load and answered later
