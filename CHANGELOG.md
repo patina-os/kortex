@@ -48,6 +48,10 @@ The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in pat
 - A request made before the one before it reached the agent (two quick requests, or
   one while "The agent starts first" showed) is followed in its conversation and its
   answer told; it was no longer followed.
+- A follow-up sent while the agent still answers shows that answer on its way, with
+  "Your next message waits until this answer ends" under it, and then both answers,
+  in the palette and in the notification; it read "Nothing said yet" for a minute,
+  and the first answer was never shown.
 - No "kortex is working on it" notification comes after one that asks, while kortex
   waits for your answer.
 - A connected service that did not start is named as people write it ("Nextcloud did

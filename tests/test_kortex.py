@@ -2951,3 +2951,25 @@ class TestRoundOf8December(unittest.TestCase):
         k.tick()
         k.tick()
         self.assertEqual([n[0] for n in desk.notes], ["kortex asks first · Runs a command"])
+
+    def test_a_follow_up_sent_while_the_agent_answers_shows_that_answer_then_both(self):
+        # "Nothing said yet" for a minute while the first answer streamed, and that
+        # answer was never shown
+        first = assistant(text("Word one. Word two."))
+        first["info"]["time"] = {"created": 1000}
+        follow_up = user("and in short?")
+        follow_up["info"]["time"] = {"created": 2000}
+        state = {"messages": [user("explain zram"), first, follow_up], "status": ("busy", ""), "permissions": []}
+        rows = kortex.view(state, 12)
+        self.assertEqual([(m[0].split(SEP)[-1], m[1]) for m in rows[:4]], [
+            ("answer", "Working · 12 s"), ("said", "Word two."), ("done", "No steps yet"), ("next", kortex.NEXT_WAITS)])
+        first["info"]["time"]["completed"] = 3000
+        reply = assistant(text("It compresses memory."))
+        reply["info"]["time"] = {"created": 3001, "completed": 3500}
+        state = dict(state, messages=state["messages"] + [reply], status=("idle", ""))
+        [answer, *_] = kortex.view(state)
+        self.assertEqual(answer[1], "Word one. Word two.<br><br><b>To “and in short?”:</b><br>It compresses memory.")
+        self.assertEqual(kortex.ending(state["messages"]), ("kortex answered", "Word one. Word two.\nIt compresses memory."))
+        # an answer that ended before the follow-up was sent is the earlier one's, as ever
+        first["info"]["time"]["completed"] = 1500
+        self.assertEqual(kortex.view(state)[0][1], "It compresses memory.")

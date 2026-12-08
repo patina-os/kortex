@@ -1463,6 +1463,8 @@ def denied(part):
 
 
 EXAMPLES = ("why is my wifi slow?", "what keeps the fan busy?")  # for the empty palette; both only look
+# The row under the answer still on its way when a follow-up was sent (answered_meanwhile)
+NEXT_WAITS = "Your next message waits until this answer ends"
 DENIED = "Stopped: you denied the last step, so it did not run. Say what to do instead."
 # The user's own Stop: what the agent wrote until then stays, under these words, not an error
 STOPPED = "You stopped it here. Say what to do instead."
@@ -1700,6 +1702,23 @@ def answer_of(messages):
 
 def last_user(messages):
     return max((i for i, m in enumerate(messages) if m["info"].get("role") == "user"), default=-1)
+
+
+def answered_meanwhile(messages):
+    """The conversation up to the last request, when the agent was still answering the
+    one before as the last was sent (opencode queues a follow-up and ends that answer
+    first), else None: what is read after the last request alone showed "Nothing said
+    yet" for a minute while that answer streamed, and it was never shown."""
+    i = last_user(messages)
+    before = messages[:i] if i > 0 else []
+    last = next((j for j in range(len(before) - 1, -1, -1) if before[j]["info"].get("role") == "assistant"), None)
+    if last is None or last < last_user(before):
+        return None
+    asked = (messages[i]["info"].get("time") or {}).get("created")
+    times = before[last]["info"].get("time")
+    if not asked or not isinstance(times, dict) or times.get("completed") and times["completed"] < asked:
+        return None
+    return before
 
 
 # What a model thinks, in its text as tags ("<think>…</think>", one still open)
@@ -2305,15 +2324,20 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
         # holds still while a row asks, to be clicked
         matches.append(match("answer", "Waiting for your answer", ICON, 0.7, agent, actions))
     elif working:
+        messages = state["messages"]
+        queued = answered_meanwhile(messages) if not reply_parts(messages) else None
+        if queued is not None:  # the answer before a follow-up, still on its way: its words and steps
+            messages = queued
+            said, steps, _error = reply_of(messages)
         took = f"{len(steps)} step{'s' if len(steps) > 1 else ''} so far" if steps else ""
         if status == "retry":
             line = "Retrying" + (f" · {seconds(elapsed)}" if elapsed is not None else "")
             line += f" · {retry_short(retry, provider_of(state['messages']))}" if retry else ""
         else:
-            thinking, words = latest_of(state["messages"])
+            thinking, words = latest_of(messages)
             line = ("Thinking" if thinking else "Working") + (f" · {seconds(elapsed)}" if elapsed is not None else "")
             # its thoughts, or what it does; its words are the row below
-            words = head(words) if thinking and words else doing(state["messages"]) or took
+            words = head(words) if thinking and words else doing(messages) or took
             if words:
                 line += " · " + words
         matches.append(match("answer", line, ICON, 0.7, agent, actions))
@@ -2326,8 +2350,11 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
             latest = last_sentence(said[-1]) if said else ""
             matches.append(match("info" + SEP + "said", latest or "Nothing said yet", "dialog-messages", 0.69,
                                  "The agent's words"))
-        matches.append(match("info" + SEP + "done", done_so_far(state["messages"]), "view-list-details", 0.68,
+        matches.append(match("info" + SEP + "done", done_so_far(messages), "view-list-details", 0.68,
                              "Its steps, each in a word"))
+        if queued is not None:
+            matches.append(match("info" + SEP + "next", NEXT_WAITS, "dialog-information", 0.675,
+                                 head(asked_last(state["messages"]), 60)))
         if rest:
             n = len(ran)
             matches.append(match("ask-again", f"{ALLOW_REST}: on" + (f" · {n} step{'s' if n > 1 else ''} ran on it"
@@ -2366,6 +2393,9 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
     elif said or steps or cutting or error:
         took = f" · {len(steps)} step{'s' if len(steps) > 1 else ''}" if steps else ""
         said = "\n".join(answer_of(state["messages"]))
+        before = answered_meanwhile(state["messages"])
+        if before is not None:  # the answer to the request before, which ended after this one was sent
+            said = "\n".join(answer_of(before)) + f"\n\n**To “{head(asked_last(state['messages']), 60)}”:**\n" + said
         shown = shorten(said)
         matches.append(match("answer", rich(shown), ICON, 0.7,
                              (agent + " · " if agent else "") + "Enter copies" + took, ["copy", "terminal"], True,
@@ -2408,10 +2438,15 @@ def asked_last(messages):
                     if p.get("type") == "text" and not p.get("synthetic")).strip()
 
 
-def ending(messages):
+def ending(messages, meanwhile=True):
     """How the agent's reply to the last request ended, for a notification: its summary
     and body. Its last words, not the steps it took: after a task they say how it went,
-    and a plain answer is its last words anyway. Cut at a word's end."""
+    and a plain answer is its last words anyway. Cut at a word's end. The answer to the
+    request before comes first when it ended after this one was sent (`meanwhile`)."""
+    before = answered_meanwhile(messages) if meanwhile else None
+    if before is not None:
+        summary, body = ending(messages, False)
+        return summary, head(ending(before, False)[1], MAX_NOTE // 2) + "\n" + body
     said, _steps, error = reply_of(messages)
     if error and error != "Aborted":
         return f"{NAME} stopped", why_stopped(messages, error)
