@@ -70,7 +70,7 @@ class FakeOpencode:
 
     def check(self):
         if self.fail:
-            raise kortex.AgentError(self.fail)
+            raise self.fail if isinstance(self.fail, Exception) else kortex.AgentError(self.fail)
 
     def new_session(self, title):
         self.check()
@@ -2973,3 +2973,33 @@ class TestRoundOf8December(unittest.TestCase):
         # an answer that ended before the follow-up was sent is the earlier one's, as ever
         first["info"]["time"]["completed"] = 1500
         self.assertEqual(kortex.view(state)[0][1], "It compresses memory.")
+
+    def test_a_busy_agent_is_asked_again_for_a_minute(self):
+        # "The agent is not reachable" while opencode ran at full load and answered later
+        k, oc, _desk, clock = new()
+        k.run("ask" + SEP + "x", "")
+        oc.history, oc.state = [user("x"), assistant(text("Looking."))], ("busy", "")
+        k.match("kortex ›")
+        oc.fail = kortex.Busy("opencode is busy: it did not answer within 10 s")
+        rows = k.match("kortex ›")
+        self.assertEqual([m[1] for m in rows[:2]], ["The agent is busy, your request waits", "Working · 0 s"])
+        clock.t += kortex.BUSY_WAIT
+        k.tick()
+        self.assertEqual(k.match("kortex ›")[0][1], "The agent is busy")
+        oc.fail = None
+        k.tick()
+        self.assertEqual(k.match("kortex ›")[0][1], "Working · 1 min 0 s")
+        oc.fail = "opencode is not running"  # a refused connection is said at once
+        k.tick()
+        self.assertEqual(k.match("kortex ›")[0][1], "The agent is not reachable")
+
+    def test_a_timeout_of_a_server_kortex_started_reads_as_busy(self):
+        server = kortex.Opencode("http://127.0.0.1:9", None)
+        server.process = mock.Mock(poll=lambda: None)
+        server.opener = mock.Mock(open=mock.Mock(side_effect=TimeoutError("timed out")))
+        with mock.patch.object(kortex, "log"), self.assertRaises(kortex.Busy):
+            server.request("GET", "/session/status", start=False)
+        server.process = None  # one the environment names: as ever
+        with mock.patch.object(kortex, "log"), self.assertRaises(kortex.AgentError) as raised:
+            server.request("GET", "/session/status", start=False)
+        self.assertNotIsInstance(raised.exception, kortex.Busy)

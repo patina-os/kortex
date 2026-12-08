@@ -52,6 +52,11 @@ The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in pat
   "Your next message waits until this answer ends" under it, and then both answers,
   in the palette and in the notification; it read "Nothing said yet" for a minute,
   and the first answer was never shown.
+- A server kortex started that runs but does not answer in time (busy right after an
+  install, or on a loaded machine) reads "The agent is busy, your request waits" over
+  the rows kortex had, and is asked again for up to a minute; it read "The agent is
+  not reachable" and the request's rows were gone. A refused connection or a server
+  that exited still reads as not reachable at once.
 - No "kortex is working on it" notification comes after one that asks, while kortex
   waits for your answer.
 - A connected service that did not start is named as people write it ("Nextcloud did

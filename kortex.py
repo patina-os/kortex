@@ -67,6 +67,7 @@ TELL_AFTER = 3  # seconds a request runs before a closed KRunner gets a notifica
 SHOW_PROBLEM = 10  # seconds a failed answer, Stop or panel shows before a fetch that works clears it
 TELL_RETRY = 10  # seconds the provider is retried before a closed KRunner is told
 REFRESH_MS = 700
+BUSY_WAIT = 60  # seconds a busy server kortex started is asked again before it reads as not reachable
 IDLE_EXIT = 15 * 60  # seconds without a request before kortex and its server stop
 CATEGORY_RELEVANCE = 100  # KRunner::QueryMatch::CategoryRelevance::Highest
 CATEGORY_LOWEST = 0  # ::Lowest, for "Ask kortex" below what a search finds
@@ -603,6 +604,10 @@ class AgentError(Exception):
     """The agent is missing, did not start, or did not answer."""
 
 
+class Busy(AgentError):
+    """The server kortex started runs but did not answer in time: busy, not gone."""
+
+
 class NotReady(AgentError):
     """The agent cannot answer at all: its model's provider has no key (NO_KEY)."""
 
@@ -871,6 +876,10 @@ class Server:
         except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as e:
             if not quiet:  # the details, for the journal; not each try while a server starts
                 log(f"{method} {path}: {e}")
+            if isinstance(getattr(e, "reason", e), TimeoutError) and self.owned() and self.process.poll() is None:
+                # its process runs: busy (right after an install, or on a loaded machine),
+                # which read as "not reachable" while it answered a minute later
+                raise Busy(f"{self.title} is busy: it did not answer within {timeout} s") from e
             raise AgentError(f"{self.title} {failure(e, timeout)}") from e
 
 
@@ -2566,6 +2575,7 @@ class Kortex:
         self.ran = []  # what ran on that yes, without a row of its own, for the answer to say
         self.asks = {}  # the notification that asks, by the step's request id or the question's (id, index)
         self.quiet_at = None  # when the agent's server said last that nothing of it works
+        self.busy_since = None  # since when the server kortex started runs and does not answer in time
         # The conversation shown last, kept across a restart of kortex: after one, `kortex ›`
         # showed nothing and the list's examples.
         self.memory = memory
@@ -2749,7 +2759,9 @@ class Kortex:
                      "The agent starts first" if starts else self.agent.title)
 
     def unreachable_match(self):
-        return match("problem", "The agent is not reachable", "dialog-error", 1.0, self.unreachable)
+        busy = " is busy: " in self.unreachable
+        return match("problem", "The agent is busy" if busy else "The agent is not reachable", "dialog-error", 1.0,
+                     self.unreachable)
 
     def anything(self, query):
         """Any search, offered to the agent ("Ask kortex: …" reads as something to
@@ -2810,6 +2822,9 @@ class Kortex:
         self.refresh()
         if self.unreachable:
             return matches + [self.unreachable_match()]
+        if self.busy_since is not None:
+            matches.append(match("waiting", "The agent is busy, your request waits", ICON, 0.97,
+                                 f"{self.agent.title} is slow to answer; kortex asks again"))
         state = self.current()
         if not state:
             return matches + [self.waiting_match()]
@@ -2834,6 +2849,7 @@ class Kortex:
         if self.parse(self.shown)[0] == "list":
             return repr((self.sessions, self.unreachable))
         return repr((self.session, self.current(), self.problem, self.waiting, self.unreachable, self.elapsed(),
+                     self.busy_since is not None,
                      self.rest, len(self.ran), self.handover, len(self.earlier_asks), len(self.earlier_questions)))
 
     def refresh(self, start=True):
@@ -2857,6 +2873,12 @@ class Kortex:
             }
 
         def fetched(state, error):
+            if isinstance(error, Busy):
+                self.busy_since = self.busy_since or self.now()
+                if self.now() - self.busy_since < BUSY_WAIT:
+                    return  # what is shown stays, said to wait; the next tick asks again
+            else:
+                self.busy_since = None
             if error is not None and http_status(error) == 404 and session == self.session and not self.waiting:
                 # a conversation the agent no longer has (kept from before a restart)
                 log("the agent has no such conversation; showing none")
