@@ -580,7 +580,7 @@ class View(unittest.TestCase):
         self.assertEqual(shown[0][1].split("<br>", 1)[1], "Allow this command: ls -la ~ &amp;&amp; df -h")
         self.assertEqual(shown[0][4]["actions"], [])
         self.assertEqual((shown[2][0], shown[2][1], shown[2][4]["subtext"]),
-                         ("always" + SEP + "per_1", "Always allow: ls …, df …<br>In every conversation, until the agent restarts",
+                         ("always" + SEP + "per_1", "Always allow: ls …, df …<br>" + kortex.ALWAYS_COVERS,
                           "Enter"))
 
     def test_always_is_not_offered_where_it_lets_too_much_through(self):
@@ -1089,7 +1089,7 @@ class Runner(unittest.TestCase):
         k.run("permission" + SEP + "per_1", "allow-once")
         k.run("permission" + SEP + "per_2", "deny")
         k.run("permission" + SEP + "per_3", "allow-always")
-        self.assertEqual(oc.replies, [("per_1", "once"), ("per_2", "reject"), ("per_3", "always")])
+        self.assertEqual(oc.replies, [("per_1", "once"), ("per_2", "reject"), ("per_3", "once")])  # never "always"
 
     def test_unreadable_permission_is_shown_but_not_answered(self):
         k, oc, desk, _ = new()
@@ -2436,7 +2436,37 @@ class Steps(unittest.TestCase):
         k.match("kortex ›")
         self.assertEqual(kinds(k.match("kortex ›")), ["permission", "allow", "always", "deny", "answer"])
         k.run("always" + SEP + "per_3", "")
-        self.assertEqual(oc.replies[-1], ("per_3", "always"))
+        self.assertEqual(oc.replies[-1], ("per_3", "once"))  # kortex keeps the Always, the agent never gets one
+        self.assertEqual(k.kept, {"bash ls *"})
+
+    def test_kortex_keeps_the_always_and_a_redirect_still_asks(self):
+        # One Always on `ls` handed to opencode let `ls ~ >> ~/.bashrc` write without a
+        # row: its rule "ls *" outranked patina's for redirects.
+        with tempfile.TemporaryDirectory() as home:
+            kept = Path(home) / "always"
+            k, oc, _desk, _clock = new()
+            k.always = kept
+            k.run("ask" + SEP + "x", "")
+            oc.history, oc.state = [user("x")], ("busy", "")
+            oc.pending = [step("per_1", "ls $HOME/.config")]
+            k.match("kortex ›")
+            k.run("always" + SEP + "per_1", "")
+            self.assertEqual(oc.replies, [("per_1", "once")])
+            self.assertEqual(kept.read_text(), "bash ls *\n")
+            # a new kortex reads it, and answers what it covers once, without a row
+            k, oc, _desk, _clock = new()
+            k2 = kortex.Kortex(oc, FakeDesktop(), Clock(), always=kept)
+            k2.run("ask" + SEP + "y", "")
+            oc.history, oc.state = [user("y")], ("busy", "")
+            oc.pending = [step("per_2", "ls -la ~/Downloads")]
+            self.assertNotIn("permission", kinds(k2.match("kortex ›")))
+            self.assertEqual(oc.replies, [("per_2", "once")])
+            for i, command in enumerate(("ls ~ >> ~/.bashrc", "ls ~ > ~/x", "ls &> ~/x", "ls $(rm -rf ~)", "ls `id`",
+                                         "ls; rm x", "ls && rm x", "ls || rm x", "ls | sh", "ls\nrm x", "lsblk",
+                                         "df -h")):
+                oc.pending = [step(f"per_{i + 3}", command)]
+                self.assertIn("permission", kinds(k2.match("kortex ›")), command)
+            self.assertEqual(len(oc.replies), 1)
 
     def test_a_second_step_that_asks_waits_for_its_turn(self):
         state = busy(permissions=[step("per_1", "cp a b"), step("per_2", "cp c d")])

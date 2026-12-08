@@ -216,6 +216,7 @@ OTHER_KINDS = (("network", "Changes your network"), ("files", "Creates or change
                ("looks", "Only looks"))
 # What the user still answers every time with "Allow the rest of this task": patina says
 # the same, in the same words.
+ALWAYS_COVERS = "In every conversation; with a redirect or a second command it still asks"
 STILL_ASKS = ("Still asks: deleting, running as root, installing software, changing or enabling a service, "
               "and the connected services' changes")
 # The verbs of a service's tools (MCP) that read, those that delete and those that
@@ -513,7 +514,11 @@ ACTIONS = [
     ("stop", "Stop", "process-stop"),
     ("instructions", "Edit the agent's instructions", "document-edit"),  # on the hint row
 ]
-REPLIES = {"allow-once": "once", "allow-always": "always", "deny": "reject"}
+# kortex never hands the agent an Always: opencode's rule for it ("ls *") outranked
+# patina's rules for redirects, and one Always on `ls` let `ls ~ >> ~/.bashrc` write
+# without a row (the test round of 8 December 2026). kortex keeps the Always itself
+# (`Kortex.kept`) and answers each step it covers once.
+REPLIES = {"allow-once": "once", "allow-always": "once", "deny": "reject"}
 # The rows that answer a step that asks, by the kind of their match id
 ANSWERS = {"allow": "allow-once", "always": "allow-always", "rest": "rest", "deny": "deny"}
 HERMES_CHOICES = {"once": "once", "always": "always", "reject": "deny"}  # Hermes' words for them
@@ -1964,20 +1969,55 @@ def asks(p):
 
 def always_offered(p):
     """True when Always may be offered: only for commands that look and nothing else
-    (LOOK_ONLY), since opencode's rule for it lets any arguments through, in every
-    conversation, and for opencode's tools that only look (ALWAYS_KINDS). A change to a
-    file, a service's tool and any other command offer Allow once and Deny.
+    (LOOK_ONLY), since its rule (kortex's, `always_rules`) lets any arguments through,
+    in every conversation, and for opencode's tools that only look (ALWAYS_KINDS). A
+    change to a file, a service's tool and any other command offer Allow once and Deny.
     opencode says what its rule would be (`always`); Hermes does not, so there the
     command itself decides, each of its parts, cut where a shell would cut it."""
     rules = p.get("always")
     if rules is None:
-        # Hermes names no rule. Its Always is kept for good, for every command of the
-        # kind that asked ("sudo with privilege flag": every sudo).
+        # Hermes names no rule; its own Always held for every command of the kind that
+        # asked ("sudo with privilege flag": every sudo), and kortex's for the program.
         command = " ".join(p.get("patterns") or [])
         return all(looks_only(part) for part in re.split(r"&&|\|\||[;|\n]", command))
     if p.get("permission") == "bash":
         return all(looks_only(rule) for rule in rules)
     return p.get("permission") in ALWAYS_KINDS
+
+
+def always_rules(p):
+    """The shape of the steps an Always covers, as kortex keeps it: (the kind of step,
+    its rules as opencode writes them, "ls *"). opencode names the rules for a step;
+    for Hermes, which names none, the command's program and `*`."""
+    if p.get("always") is not None and p.get("permission") != "bash":
+        return p.get("permission", ""), ["*"]
+    rules = [r for r in p.get("always") or [] if isinstance(r, str) and r.strip()]
+    if not rules:
+        words = " ".join(p.get("patterns") or []).split()
+        rules = [" ".join(words[:2 if " ".join(words[:2]) in LOOK_ONLY else 1]) + " *"] if words else []
+    return "bash", rules
+
+
+def always_covers(kept, p):
+    """True when the user's Always, kept by kortex (`kept`: "kind rule" lines), answers
+    this step: a step of the kind it was given for that only looks and, for a command,
+    one alone, without a redirect, a substitution or a second command (`looks_only`),
+    whose words start as a kept rule's do. Those always ask."""
+    kind, _rules = always_rules(p)
+    if kind != "bash":
+        return p.get("permission") in ALWAYS_KINDS and f"{kind} *" in kept
+    command = (p.get("metadata") or {}).get("command")
+    if not isinstance(command, str) or not command.strip():
+        command = "\n".join(p.get("patterns") or [])
+    if not looks_only(command) or risk(p)[0] != "Only looks":
+        return False
+    given = command.split()
+    for line in kept:
+        rule_kind, _, rule = line.partition(" ")
+        words = rule.removesuffix("*").split()
+        if rule_kind == "bash" and words and (given[:len(words)] == words if rule.endswith("*") else given == words):
+            return True
+    return False
 
 
 def rule_words(p):
@@ -2105,10 +2145,10 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
         first = False
         matches.append(match("allow" + SEP + p["id"], ALLOW_ONCE, "dialog-ok-apply", at - 0.01, "Enter"))
         if always_offered(p) and (p.get("always") or p.get("always") is None) and (not held or p.get("always") is None):
-            # opencode keeps the rule for every conversation, until its server stops:
-            # `ls *` lets any ls through
-            matches.append(match("always" + SEP + p["id"], f"Always allow: {rule_words(p)}\nIn every conversation, "
-                                 "until the agent restarts", "media-playlist-repeat", at - 0.02, "Enter", (), True))
+            # kortex keeps it, for every conversation: a command alone, without a
+            # redirect or a second command, starting as this one does
+            matches.append(match("always" + SEP + p["id"], f"Always allow: {rule_words(p)}\n{ALWAYS_COVERS}",
+                                 "media-playlist-repeat", at - 0.02, "Enter", (), True))
         elif handover and not held:
             matches.append(match("rest" + SEP + p["id"], f"{ALLOW_REST}\n{STILL_ASKS}", "dialog-ok-apply", at - 0.02,
                                  "Enter", (), True))
@@ -2313,7 +2353,7 @@ class Kortex:
     `request`): the palette says how long it has been at it, and while KRunner is closed
     one notification says that the agent works on it, then what it answered."""
 
-    def __init__(self, agent, desktop, now=time.monotonic, background=at_once, memory=None):
+    def __init__(self, agent, desktop, now=time.monotonic, background=at_once, memory=None, always=None):
         self.agent = agent
         self.desktop = desktop
         self.now = now
@@ -2366,6 +2406,13 @@ class Kortex:
             kept = []
         if len(kept) == 2 and kept[0] == agent.title:
             self.session = kept[1]
+        # The user's Always, kept by kortex and not by the agent ("kind rule" lines, as
+        # "bash ls *"), across restarts in `always` (~/.config/kortex/always)
+        self.always = always
+        try:
+            self.kept = {line.strip() for line in always.read_text().splitlines() if line.strip()} if always else set()
+        except OSError:
+            self.kept = set()
 
     @property
     def handover(self):
@@ -2655,6 +2702,7 @@ class Kortex:
                 # was answered, and would show again, or be told of in a notification.
                 state["permissions"] = [p for p in state["permissions"] if p["id"] not in self.replied]
                 self.state = (session, state)
+                self.run_always(state)
                 if self.rest == session:
                     self.run_rest(state)
                 if (self.problem and self.problem_was not in ("Not sent", "No answer")
@@ -2669,6 +2717,29 @@ class Kortex:
                 self.finish(f"{NAME} stopped", self.unreachable)
 
         self.work(fetch, fetched, "state")
+
+    def keep_always(self, p):
+        """The user's Always on a step: its shape kept by kortex, for every conversation."""
+        kind, rules = always_rules(p)
+        new = {f"{kind} {rule}" for rule in rules} - self.kept
+        if not new:
+            return
+        self.kept |= new
+        log(f"always allowed from now on: {', '.join(sorted(new))}")
+        if self.always is None:
+            return
+        try:
+            self.always.parent.mkdir(parents=True, exist_ok=True)
+            self.always.write_text("".join(f"{line}\n" for line in sorted(self.kept)))
+        except OSError as e:
+            log(f"the Always is kept until kortex stops: {e}")
+
+    def run_always(self, state):
+        """Answer once each step the user's Always covers (`always_covers`), without a row."""
+        for p in list(state["permissions"]):
+            if p["id"] != UNREADABLE["id"] and always_covers(self.kept, p):
+                log(f"allowed on the user's Always: {' '.join(asked_for(p).split())[:120]}")
+                self.reply(state, p["id"], "allow-once")
 
     def run_rest(self, state):
         """The user allowed the rest of this request: a step that asks and is not held
@@ -2704,6 +2775,8 @@ class Kortex:
         asked = next((p for p in (state or {}).get("permissions", []) if p["id"] == request), None)
         if action == "allow-always" and asked and not always_offered(asked):
             return  # not offered for this row; nothing is answered
+        if action == "allow-always" and asked:
+            self.keep_always(asked)
         if action == "rest":
             if not asked or not self.handover or risk(asked)[1]:
                 return  # not offered for this row either
@@ -3050,6 +3123,7 @@ class Kortex:
                     self.earlier.pop(session, None)
                     self.forget_earlier_asks(session)
                     return
+                self.run_always(state)
                 waiting = [p for p in state["permissions"] if p["id"] not in self.replied]
                 self.forget_earlier_asks(session)
                 for p in waiting:
@@ -3330,7 +3404,8 @@ def main():
 
     chosen = agent_name()
     agent = Hermes.from_environment() if chosen == "hermes" else Opencode.from_environment()
-    kortex = Kortex(agent, Desktop(), background=Worker(), memory=state_dir() / "session")
+    kortex = Kortex(agent, Desktop(), background=Worker(), memory=state_dir() / "session",
+                    always=config_dir() / "always")
 
     def to_dbus(m):
         match_id, text, icon, relevance, props = m

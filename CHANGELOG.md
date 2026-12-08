@@ -5,6 +5,20 @@ What changed in each release of kortex. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). patina pins a release in its
 `manifest/upstream.yaml`; the next `patina update` installs it where an AI agent is on.
 
+## [Unreleased]
+
+The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in patina).
+
+### Security
+
+- kortex keeps an Always itself and never hands the agent one: opencode's rule for it
+  (`ls *`) outranked patina's for redirects, so after one Always on an `ls`,
+  `ls ~ >> ~/.bashrc` wrote to the file without a row. kortex answers each later step
+  the Always covers once, and only a command alone: one with a redirect (`>`, `>>`,
+  `&>`), a substitution (`$( )`, backticks) or a second command (`;`, `&&`, `||`, a
+  pipe, a new line) asks as ever. The Always is kept across restarts in
+  `~/.config/kortex/always`, a line a rule; delete one to take it back.
+
 ## [0.11.0] - 2026-11-30
 
 The fixes of patina's test round of 30 November 2026 (`docs/test-round.md` in patina).

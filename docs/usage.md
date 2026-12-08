@@ -101,9 +101,13 @@ window holds still instead of growing and shrinking with each word. It shows:
   read") asks like one that deletes. A step the agent did not explain shows as what it
   does alone. Its answers are the rows under it, to pick with Enter or the mouse:
   **Allow this once**, **Don't, stop here** and, where it may be offered, **Always
-  allow** with what it would let through and for how long (`Always allow: ls …` lets
-  any `ls` through, in this conversation and the next ones, until the agent's server
-  stops). Enter on the asking row itself answers nothing. Nothing runs before you
+  allow** with what it would let through (`Always allow: ls …` lets an `ls` through, in
+  this conversation and the next ones). kortex keeps an Always itself, in
+  `~/.config/kortex/always` (a line a rule; delete one to take it back), and answers each
+  step it covers once: the agent never gets an Always, since opencode's rule for it
+  outranked patina's for redirects, and one on `ls` let `ls ~ >> ~/.bashrc` write
+  unasked. A step with a redirect (`>`, `>>`), a substitution (`$( )`, backticks) or a
+  second command (`;`, `&&`, `|`, a new line) still asks. Enter on the asking row itself answers nothing. Nothing runs before you
   choose. When two steps ask at once, the second has its answer rows once the first
   is answered. Always is offered only for commands that look and change nothing
   whatever they are given (`ls`, `df`, `systemctl status` and the like):
