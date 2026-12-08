@@ -103,7 +103,7 @@ API:
 | `POST /session` | a new conversation |
 | `POST /session/:id/prompt_async` | the request |
 | `GET /session/:id/message`, `GET /session/status` | the answer, and whether the agent is at work |
-| `GET /permission`, `POST /permission/:id/reply` | the rows that ask: `once`, `always` or `reject` |
+| `GET /permission`, `POST /permission/:id/reply` | the rows that ask: `once` or `reject` (kortex keeps an Always itself) |
 | `GET /event` | what the two above cannot tell |
 | `GET /config`, `GET /config/providers`, `POST /instance/dispose` | before a request: whether the model's provider has a key |
 
@@ -144,7 +144,7 @@ API server on 127.0.0.1 (`API_SERVER_KEY`, the same generated password,
 | `POST /v1/runs` | the request |
 | `GET /api/sessions/:id/messages`, `GET /v1/runs/:id` | the answer, and whether the run is done |
 | `GET /v1/runs/:id/events` | the run's approval requests |
-| `POST /v1/runs/:id/approval` | the answer to one: `once`, `always`, `deny` |
+| `POST /v1/runs/:id/approval` | the answer to one: `once` or `deny` (kortex keeps an Always itself) |
 
 Hermes asks first only before a command it counts as dangerous (deleting a folder,
 formatting a disk, piping a download into a shell, root through `sudo -A`), not before

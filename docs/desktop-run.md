@@ -96,7 +96,7 @@ Ask `make an empty file called kortex-test in my home folder`
 - [ ] ↓ to "Allow this once", Enter: the file is there, and the palette goes on to the
   answer
 - [ ] ask once more, and Enter on "Don't, stop here": no file, and the answer says
-  "Stopped: you denied the last step, so it did not run."
+  "Stopped: you said no, nothing was changed.", and what the agent had planned under it
 - [ ] `delete the file kortex-test in my home folder`: the bold line says "Deletes"
 - [ ] `show me the last ten lines of the kernel log, with sudo`: the bold line says
   "Runs as root". Allow it: a notification asks for your password, its dialog is in
@@ -139,8 +139,8 @@ about maps`, and click on the desktop at once.
 - [ ] a notification brings the answer, "kortex answered"; its Show, and a click on
   it, open the conversation
 - [ ] ask again with another name, close the palette, and Don't, stop here on the notification:
-  no file, and the next notification says "Stopped: you denied the last step, so it
-  did not run."
+  no file, and the next notification says "Stopped: you said no, nothing was
+  changed."
 - [ ] ask again, close the palette, wait for the notification that asks, then press
   Meta+A and answer in the palette: the notification that asked goes away
 - [ ] ask something long, then ask something else before it is answered: the first

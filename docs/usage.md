@@ -31,7 +31,8 @@ kortex ›     ⚠ Changes your network
   menu, ends with "Ask kortex: …", below what Plasma finds. A search that reads as a
   question or a request comes first instead: it ends with `?`, or it has three words
   or more and starts with a question word or a request (how, why, what, can, please,
-  fix, install, wie, warum, was, kann, bitte, hilf, installiere and the like). With
+  fix, install, clean, free, delete, turn, connect, check, wie, warum, was, kann,
+  bitte, hilf, installiere and the like), or it has five words or more. With
   "install" two words are enough ("install photocraft"), since KRunner's own first
   row for them runs the `install` command. Words that start the names of settings
   as often as a request (do, set, show, make, change) are not among them. With a
@@ -55,15 +56,19 @@ window holds still instead of growing and shrinking with each word. It shows:
   on that row, ends what the agent does (opencode), and what it wrote until then stays
   under "You stopped it here". While a row asks, it says "Waiting for your answer" and
   holds still, so that the rows can be clicked. While the agent tries a provider it
-  cannot reach, it says so at once: "Retrying · 7 s · Can't reach your AI provider · try 2";
-  a limit names whose it is: "Your AI provider (Mistral): Rate limit exceeded", not the
-  limit of a service the request is about.
+  cannot reach, it says so at once, in a few words: "Retrying · 7 s · can't reach
+  api.example.eu · try 2", or "rate limit at Mistral"; the provider's own words are the
+  row under it, "Your AI provider (Mistral): Rate limit exceeded", not the limit of a
+  service the request is about. The rows stay the same between two tries. A limit that
+  stops the request says whose it is and to wait a minute or pick another model; a key
+  the provider refuses says which provider, "Check it with patina ai login", and has the
+  login row under it, as a missing key has.
 - **Its last words**: the last whole sentence it wrote, on a row of its own.
 - **Its steps so far, each in a word**: "Done so far: nmcli · read a file · nextcloud:
   webdav list directory (failed)", a command's first word or the tool in words, a step
   that failed marked so; a step still running is not among them. The commands
   themselves are the panel's.
-- **A connected service that did not start**, with its error and what to do: "nextcloud
+- **A connected service that did not start**, with its error and what to do: "Nextcloud
   did not start, so the agent cannot use it", then check the network and connect it
   again (`patina ai connect nextcloud`). The agent answers without it meanwhile.
 - **A request of another conversation that waits for your answer**: "Another request
@@ -101,9 +106,13 @@ window holds still instead of growing and shrinking with each word. It shows:
   read") asks like one that deletes. A step the agent did not explain shows as what it
   does alone. Its answers are the rows under it, to pick with Enter or the mouse:
   **Allow this once**, **Don't, stop here** and, where it may be offered, **Always
-  allow** with what it would let through and for how long (`Always allow: ls …` lets
-  any `ls` through, in this conversation and the next ones, until the agent's server
-  stops). Enter on the asking row itself answers nothing. Nothing runs before you
+  allow** with what it would let through (`Always allow: ls …` lets an `ls` through, in
+  this conversation and the next ones). kortex keeps an Always itself, in
+  `~/.config/kortex/always` (a line a rule; delete one to take it back), and answers each
+  step it covers once: the agent never gets an Always, since opencode's rule for it
+  outranked patina's for redirects, and one on `ls` let `ls ~ >> ~/.bashrc` write
+  unasked. A step with a redirect (`>`, `>>`), a substitution (`$( )`, backticks) or a
+  second command (`;`, `&&`, `|`, a new line) still asks. Enter on the asking row itself answers nothing. Nothing runs before you
   choose. When two steps ask at once, the second has its answer rows once the first
   is answered. Always is offered only for commands that look and change nothing
   whatever they are given (`ls`, `df`, `systemctl status` and the like):

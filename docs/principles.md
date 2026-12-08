@@ -9,10 +9,12 @@
   KRunner keeps its last queries, requests to the agent included, in
   `~/.local/share/krunnerstaterc`.
 - **No action without a yes.** kortex answers a permission request only with the
-  answer you gave. "Always" is the agent's own rule, which its row spells out (`Always
-  allow: ls …` lets any `ls` through): with opencode it holds for every conversation
-  until its server stops, after a quiet quarter of an hour, and is not written into its
-  configuration. Since that rule takes any arguments, Always is offered only for
+  answer you gave. "Always" is kortex's own rule, which its row spells out (`Always
+  allow: ls …` lets an `ls` through), kept in `~/.config/kortex/always` for every
+  conversation; the agent is answered once for each step it covers, and never gets an
+  Always of its own, whose rule outranked patina's for redirects. A step with a
+  redirect, a substitution or a second command still asks. Since that rule takes any
+  arguments, Always is offered only for
   commands that look and change nothing and print no file whatever they are given,
   and never for a change to a file, a service's tool, a web page or a search. A request opencode cannot list comes from its
   event stream and is answered like any other.

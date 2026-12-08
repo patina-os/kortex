@@ -21,6 +21,7 @@ a quiet quarter of an hour.
 """
 
 import base64
+import configparser
 import html
 import http.client
 import json
@@ -67,6 +68,8 @@ TELL_AFTER = 3  # seconds a request runs before a closed KRunner gets a notifica
 SHOW_PROBLEM = 10  # seconds a failed answer, Stop or panel shows before a fetch that works clears it
 TELL_RETRY = 10  # seconds the provider is retried before a closed KRunner is told
 REFRESH_MS = 700
+BUSY_WAIT = 150  # seconds a busy server kortex started is asked again before it reads as not reachable
+SEND_WAIT = 150  # seconds a request is held for a busy server kortex started, then sent again if it is not there
 IDLE_EXIT = 15 * 60  # seconds without a request before kortex and its server stop
 CATEGORY_RELEVANCE = 100  # KRunner::QueryMatch::CategoryRelevance::Highest
 CATEGORY_LOWEST = 0  # ::Lowest, for "Ask kortex" below what a search finds
@@ -83,9 +86,16 @@ ASKING = frozenset({
     "erkläre", "erklaere", "erklär", "hilf", "bitte", "mach", "mache", "schreib",
     "schreibe", "installiere", "repariere", "aktualisiere", "zeig", "zeige", "ändere",
     "aendere", "stell",
+    # what a request to tidy, connect or switch something starts with (the test round of
+    # 8 December 2026: "clean up my disk" came last, under Plasma's results)
+    "clean", "clear", "free", "delete", "remove", "uninstall", "turn", "connect", "disconnect", "give", "check",
+    "speed", "find", "repair", "restore", "lösche", "loesche", "entferne", "räume", "raeume", "prüfe", "pruefe",
+    "verbinde", "schalte", "gib", "finde", "suche",
 })
 # Not among them: do, set, show, make and change, which start the names of settings
-# ("do not disturb", "show hidden files") as often as a request.
+# ("do not disturb", "show hidden files") as often as a request. A search of five words
+# or more reads as a request whatever it starts with.
+ASKING_WORDS = 5
 # With one of these, two words are a request: "install photocraft" would else leave
 # KRunner's own "Run install photocraft" first, which runs coreutils' install.
 ASKING_TWO = frozenset({"install", "installiere"})
@@ -185,6 +195,39 @@ LOOKS = frozenset({w for w in LOOK_ONLY if " " not in w} | {"du", "wc", "cat", "
 PS_VALUED = frozenset({"-o", "-O", "-u", "-U", "-g", "-G", "-p", "-q", "-C", "-t", "-s", "--format", "--pid",
                        "--ppid", "--user", "--group", "--sort", "--cols", "--columns", "--rows", "--lines",
                        "--width", "--sid", "--tty"})
+# Programs that print what is in a file they are given (or search it, grep's family)
+READERS = frozenset({"cat", "head", "tail", "less", "more", "tac", "nl", "strings", "xxd", "od", "hexdump", "base64",
+                     "base32", "sed", "awk", "gawk", "mawk", "sort", "uniq", "cut", "diff", "cmp", "jq", "yq", "bat",
+                     "batcat", "column", "fold", "fmt", "paste", "rev", "tr", "iconv", "zcat", "bzcat", "xzcat",
+                     "zless", "openssl", "grep", "egrep", "fgrep", "rg", "ag", "ack", "zgrep"})
+SEARCHERS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ack", "zgrep"})
+# What patina's read rules keep from the agent (defaults/apps.yaml there): private keys,
+# tokens, the keys of the agent and of patina's services, a process's environment; a
+# cat or a grep of them reached the model as "Only looks" (the test round of 8 December
+# 2026). A public key and ~/.ssh's config are not among them.
+SECRET_PATHS = re.compile(
+    r"(?:^|/)\.ssh/?$|(?:^|/)\.ssh/(?!(?:[^/]*\.pub|config|known_hosts(?:\.old)?|authorized_keys)$)"
+    r"|(?:^|/)\.gnupg(?:/|$)|/patina/(?:services|ai)(?:/|$)|\.(?:token|key|keyx|kdbx|pem|env)$"
+    r"|(?:^|/)(?:\.netrc|\.pgpass|\.git-credentials|\.pypirc|rclone\.conf|logins\.json|key4\.db|cookies\.sqlite)$"
+    r"|/opencode/auth\.json$|/\.hermes/\.env$|/\.aws/credentials$|/\.docker/config\.json$|/\.kube/config$"
+    r"|/\.config/gh/hosts\.yml$|/\.cargo/credentials|/\.config/gcloud/|/\.local/share/(?:keyrings|kwalletd)(?:/|$)"
+    r"|/kortex/password$|/proc/[^/\s]+/(?:environ|cmdline|mem)$")
+# Folders a search goes through into those: ~/.config/patina holds services/, ~/.config
+# holds gh's and gcloud's, and so on. A search there finds a token's line.
+SECRET_PARENTS = re.compile(r"(?:^|/)(?:\.config(?:/patina)?|\.local(?:/share(?:/opencode)?)?|\.hermes|\.aws"
+                            r"|\.docker|\.kube|\.cargo)/?$|^/proc(?:/[^/\s]+)?/?$")
+
+
+def secret_path(path, search=False):
+    """None, "secrets" for another program's environment (/proc/…/environ), or "keys"
+    for a file patina's read rules keep back (SECRET_PATHS), or with `search` a folder
+    a search goes through into them (SECRET_PARENTS)."""
+    path = re.sub(r"[\"']", "", str(path)).strip()
+    if not path or not (SECRET_PATHS.search(path) or search and SECRET_PARENTS.search(path)):
+        return None
+    return "secrets" if path.startswith("/proc/") else "keys"
+
+
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
 INTERPRETERS = frozenset({"python", "python3", "perl", "ruby", "node", "php", "lua"})
 # The shell's own words before a program, words that run nothing, and heads of a loop
@@ -208,14 +251,23 @@ PARTS = re.compile(r"&&|\|\||\|&|[;|\n]|(?<![<>&])&(?![<>&])")
 # A command that can do more than its words say: another program's words as a
 # command, a substitution, find's own commands.
 HIDES = re.compile(r"\$\(|`|<\(|>\(|\b(eval|xargs|exec)\b|\b(ba|z|da|k)?sh\s+(-\w+\s+)*-\w*c\b|\s-(exec|execdir|ok|okdir)\b")
-HELD_KINDS = (("deletes", "Deletes"), ("installs", "Installs or removes software"), ("services", "Changes a service"),
+# A substitution's command ($( ), backticks, <( )), which runs before the command
+SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`|[<>]\(([^()]*)\)")
+# A program downloaded and run at once: `curl … | sudo sh`, `sh -c "$(wget …)"`, `bash <(curl …)`
+DOWNLOADS = re.compile(r"\b(?:curl|wget|aria2c)\b[^;&\n]*\|\s*(?:(?:sudo|doas|pkexec|run0|env)\s+(?:-\S+\s+)*)?"
+                       r"(?:(?:ba|z|da|k)?sh|python3?|perl|ruby|node)\b"
+                       r"|\b(?:(?:ba|z|da|k)?sh|python3?)\b[^;&\n|]*(?:\$\(|<\()\s*(?:curl|wget)\b")
+# The time of a cron job before its command: five fields, or @daily and the like
+CRON_TIME = re.compile(r"^\s*(?:@\w+|(?:\S+\s+){5})")
+HELD_KINDS = (("downloads", "Downloads a program from the internet and runs it"), ("deletes", "Deletes"), ("installs", "Installs or removes software"), ("services", "Changes a service"),
               ("stops", "Stops a program"), ("overwrites", "Can overwrite a file"),
-              ("secrets", "Shows other programs' passwords and keys"),
+              ("secrets", "Shows other programs' passwords and keys"), ("keys", "Shows passwords and keys"),
               ("hides", "Runs a command that can do more than it says"), ("unreadable", "Runs a command kortex cannot read"))
 OTHER_KINDS = (("network", "Changes your network"), ("files", "Creates or changes files"), ("runs", "Runs a command"),
                ("looks", "Only looks"))
 # What the user still answers every time with "Allow the rest of this task": patina says
 # the same, in the same words.
+ALWAYS_COVERS = "In every conversation; with a redirect or a second command it still asks"
 STILL_ASKS = ("Still asks: deleting, running as root, installing software, changing or enabling a service, "
               "and the connected services' changes")
 # The verbs of a service's tools (MCP) that read, those that delete and those that
@@ -367,6 +419,8 @@ def kinds_of(part):
         found.add("files")
     if name == "ps" and looks_more(name, args):
         found.add("secrets")
+    if name in READERS:  # what patina's read rules keep back, printed by a command
+        found |= {k for k in (secret_path(a, name in SEARCHERS) for a in args if not a.startswith("-")) if k}
     if not found:
         looks = (name in LOOKS and not looks_more(name, args) or two in LOOK_ONLY or name in NETWORK or name in SERVICES
                  or name in PACKAGES and (sub in LOOKS_AT_SOFTWARE or not sub and name in ("dpkg", "pacman")))
@@ -395,6 +449,19 @@ def service_risk(service, tool):
     return f"Changes something in {service}", True
 
 
+def command_kinds(command):
+    """(the kinds of every part of a command, whether one runs as root, the command as
+    read: its quoted words' `;`, `|` and `>` no shell's, its quiet redirects gone)."""
+    command = QUOTED.sub(lambda m: re.sub(r"[;&|<>\n()]", " ", m.group()), command)
+    command = QUIET.sub(" ", command)
+    found, root = set(), False
+    for part in PARTS.split(command):
+        kinds, as_root = kinds_of(part)
+        found |= kinds
+        root = root or as_root
+    return found, root, command
+
+
 def risk(p):
     """(what a step that asks would do, in a few words; whether it is held): a held
     step asks every time, also after "Allow the rest of this task". Held are what
@@ -414,15 +481,22 @@ def risk(p):
     if command.strip():
         command = without_heredocs(command)
         hides = HIDES.search(command)
-        command = QUOTED.sub(lambda m: re.sub(r"[;&|<>\n()]", " ", m.group()), command)
-        command = QUIET.sub(" ", command)
-        found, root = set(), False
-        for part in PARTS.split(command):
-            kinds, as_root = kinds_of(part)
-            found |= kinds
+        # what runs inside a substitution, and in a cron job a command adds, is read too
+        inner = [next(g for g in m.groups() if g is not None) for m in SUBSTITUTION.finditer(command)]
+        if re.search(r"\bcrontab\b|/cron", command):
+            inner += [CRON_TIME.sub("", q.group()[1:-1]) for q in QUOTED.finditer(command)]
+        downloads = DOWNLOADS.search(command)
+        inputs = re.findall(r"(?<![<\d])\d?<(?![<(&])\s*([^\s<>&|;()]+)", command)  # `cat < ~/.ssh/id_ed25519`
+        found, root, command = command_kinds(command)
+        for text in inner:
+            kinds, as_root = command_kinds(text)[:2]
+            found |= kinds - {"looks", "runs"}
             root = root or as_root
+        found |= {k for k in map(secret_path, inputs) if k}
         if hides:
             found.add("hides")
+        if downloads:  # its own words: "can do more than it says" said nothing of it
+            found = found - {"hides"} | {"downloads"}
         if re.search(r"(?<!>)>(?!>)", command):
             found.add("overwrites")  # `>`, `2>`, `&>`: a file emptied before it is written
         elif ">>" in command:
@@ -448,6 +522,10 @@ def risk(p):
             return "Changes a service", True
         return "Changes a file", False
     if kind in ("read", "grep"):
+        meta = p.get("metadata") or {}
+        paths = [meta.get(k) for k in ("path", "filePath", "filepath") if meta.get(k)] + list(p.get("patterns") or [])
+        if any(secret_path(path, kind == "grep") for path in paths if path != "*"):
+            return "Shows passwords and keys", True
         return "Reads what is in your files", True
     if kind == "webfetch":
         return "Sends this address to the web", False
@@ -513,7 +591,11 @@ ACTIONS = [
     ("stop", "Stop", "process-stop"),
     ("instructions", "Edit the agent's instructions", "document-edit"),  # on the hint row
 ]
-REPLIES = {"allow-once": "once", "allow-always": "always", "deny": "reject"}
+# kortex never hands the agent an Always: opencode's rule for it ("ls *") outranked
+# patina's rules for redirects, and one Always on `ls` let `ls ~ >> ~/.bashrc` write
+# without a row (the test round of 8 December 2026). kortex keeps the Always itself
+# (`Kortex.kept`) and answers each step it covers once.
+REPLIES = {"allow-once": "once", "allow-always": "once", "deny": "reject"}
 # The rows that answer a step that asks, by the kind of their match id
 ANSWERS = {"allow": "allow-once", "always": "allow-always", "rest": "rest", "deny": "deny"}
 HERMES_CHOICES = {"once": "once", "always": "always", "reject": "deny"}  # Hermes' words for them
@@ -529,6 +611,23 @@ def log(*words):
 
 class AgentError(Exception):
     """The agent is missing, did not start, or did not answer."""
+
+
+class Busy(AgentError):
+    """The server kortex started runs but did not answer in time: busy, not gone."""
+
+
+def until_free(call, wait=SEND_WAIT):
+    """`call`'s result, asked again every few seconds while the server kortex started is
+    busy, for `wait` seconds at most; then its Busy is raised."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            return call()
+        except Busy:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(3)
 
 
 class NotReady(AgentError):
@@ -799,6 +898,10 @@ class Server:
         except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as e:
             if not quiet:  # the details, for the journal; not each try while a server starts
                 log(f"{method} {path}: {e}")
+            if isinstance(getattr(e, "reason", e), TimeoutError) and self.owned() and self.process.poll() is None:
+                # its process runs: busy (right after an install, or on a loaded machine),
+                # which read as "not reachable" while it answered a minute later
+                raise Busy(f"{self.title} is busy: it did not answer within {timeout} s") from e
             raise AgentError(f"{self.title} {failure(e, timeout)}") from e
 
 
@@ -948,14 +1051,33 @@ class Opencode(Server):
                 {"OPENCODE_SERVER_PASSWORD": self.password or ""})
 
     def new_session(self, title):
-        return self.request("POST", "/session", {"title": title})["id"]
+        return until_free(lambda: self.request("POST", "/session", {"title": title})["id"])
 
     def instructions_file(self):
         """The user's own instructions for opencode, which it reads beside a project's."""
         return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode" / "AGENTS.md"
 
     def ask(self, session, text):
-        self.request("POST", f"/session/{session}/prompt_async", {"parts": [{"type": "text", "text": text}]})
+        """Sends the request; a server that is busy (on its first request after an install
+        opencode fetches its plugin package and answers nothing for a minute) is asked
+        again until it answers, and the request is sent again only if it is not in the
+        conversation by then: it was lost, and the test saw it."""
+        since = time.time() * 1000 - 5000  # opencode's clock is this machine's, in ms
+
+        def send():
+            self.request("POST", f"/session/{session}/prompt_async", {"parts": [{"type": "text", "text": text}]})
+
+        def landed():
+            found = self.request("GET", f"/session/{session}/message", quiet=True) or []
+            return any(m.get("info", {}).get("role") == "user"
+                       and (m["info"].get("time") or {}).get("created", 0) >= since
+                       and any(p.get("type") == "text" and p.get("text") == text for p in m.get("parts") or [])
+                       for m in found if isinstance(m, dict))
+
+        try:
+            send()
+        except Busy:
+            until_free(lambda: landed() or send())
 
     def not_ready(self):
         """Why opencode cannot answer at all, said before a request goes to it: the
@@ -1341,12 +1463,13 @@ def parse(query, agent=None):
 
 def asking(text):
     """True when a search reads as a request to the agent rather than a search: it ends
-    with a question mark, or it has three words or more and starts with a question or a
-    request (ASKING), or two and starts with install (ASKING_TWO)."""
+    with a question mark, it has three words or more and starts with a question or a
+    request (ASKING), or two and starts with install (ASKING_TWO), or it is a sentence
+    of ASKING_WORDS words or more."""
     words = text.lower().split()
     first = words[0].strip(",.:!") if words else ""
     return (text.rstrip().endswith("?") or (len(words) >= 3 and first in ASKING)
-            or (len(words) >= 2 and first in ASKING_TWO))
+            or (len(words) >= 2 and first in ASKING_TWO) or len(words) >= ASKING_WORDS)
 
 
 def given_words(given, most=60):
@@ -1391,18 +1514,32 @@ def denied(part):
 
 
 EXAMPLES = ("why is my wifi slow?", "what keeps the fan busy?")  # for the empty palette; both only look
-DENIED = "Stopped: you denied the last step, so it did not run. Say what to do instead."
+# The row under the answer still on its way when a follow-up was sent (answered_meanwhile)
+NEXT_WAITS = "Your next message waits until this answer ends"
+# After a Deny, first, before what the agent had said it would do (the test round of 8
+# December 2026: its "…doing so." came first and read as done); "nothing was changed"
+# only where no step ran before it
+DENIED = "Stopped: you said no, nothing was changed. Say what to do instead."
+DENIED_AFTER = "Stopped: you said no, so that step did not run. Say what to do instead."
+PLANNED = "What it had planned: "
 # The user's own Stop: what the agent wrote until then stays, under these words, not an error
 STOPPED = "You stopped it here. Say what to do instead."
 # What an agent's provider that cannot be reached, or refuses its key, says (opencode
 # passes the provider's or the network's words on): the palette names the provider and
 # where to check it, the words go under that.
 UNREACHABLE = re.compile(r"cannot connect|connection|econn\w+|enotfound|etimedout|getaddrinfo|fetch failed|tunnel"
-                         r"|bad gateway|unauthori[sz]ed|api key|\b40[13]\b|forbidden|certificate", re.IGNORECASE)
+                         r"|bad gateway|certificate", re.IGNORECASE)
+# A key the provider refuses: "Invalid or inactive API token" (HTTP 401, invalid_api_key)
+# read as a bare error, with no provider and no login (the test round of 8 December 2026)
+REFUSED = re.compile(r"unauthori[sz]ed|forbidden|authenticat|invalid_api_key|x-api-key|api[ _-]?key|\b40[13]\b"
+                     r"|\b(?:invalid|inactive|expired|revoked|missing|bad|wrong|incorrect)\b[\w\s-]{0,20}\b(?:token|key)\b",
+                     re.IGNORECASE)
+# A provider's limit: said with the provider and what to do, not as bare words
+RATE = re.compile(r"rate.?limit|too many requests|\b429\b", re.IGNORECASE)
 # A model the provider does not have ("Model not found: Qwen 9.9 99B")
 NO_MODEL = re.compile(r"model.{0,80}(not found|does not exist|not available|not supported|unknown)"
                       r"|(unknown|no such|invalid) model", re.IGNORECASE)
-LOGIN = "patina ai login, or in the agent's own settings"
+LOGIN = "patina ai login"
 
 
 def provider_name(provider):
@@ -1421,21 +1558,37 @@ def error_words(error):
     return found.group(2) if found else error
 
 
+def provider_label(name):
+    """A provider's name for a sentence that says "Your AI provider" already: the host
+    of "Your own · api.example.eu", which read "Your AI provider (Your own · …)"."""
+    return name.rsplit(" · ", 1)[-1] if name else ""
+
+
+def provider_who(provider=""):
+    label = provider_label(provider)
+    return f"Your AI provider ({label})" if label else "Your AI provider"
+
+
 def why_stopped(messages, error):
     """The error that stopped the agent, in words for the palette and the notification:
-    for a provider it cannot reach or that refuses its key, which provider and where to
-    check it, with the error under it; a raw "Cannot connect to API: ECONNREFUSED" after a
-    minute of retries said neither. For a model the provider lacks, where to pick another."""
+    for a provider it cannot reach, which provider and where to check it, with the error
+    under it; a raw "Cannot connect to API: ECONNREFUSED" after a minute of retries said
+    neither. For a key it refuses, which provider and to check the key (`needs_login`
+    then offers the login); for its limit, whose and what to do. For a model the provider
+    lacks, where to pick another."""
     if error == "Aborted":
         return STOPPED
     words = error_words(error)
     if NO_MODEL.search(words):
         return f"{words}\nPick another model with {LOGIN}."
+    who = provider_who(provider_of(messages))
+    if REFUSED.search(error):
+        return f"{who} refused its key. Check it with {LOGIN}.\n{words}"
+    if RATE.search(error):
+        return f"{who}: {words}\nWait a minute and ask again, or pick another model with {LOGIN}."
     if not UNREACHABLE.search(error):
         return words
-    provider = next((m["info"].get("providerID") for m in reversed(messages)
-                     if m["info"].get("role") == "assistant" and m["info"].get("providerID")), "")
-    name = provider_name(provider) if provider else ""
+    name = provider_label(provider_of(messages))
     return (f"The agent could not reach its provider{f' ({name})' if name else ''}. Check its address and "
             f"key with {LOGIN}.\n{words}")
 
@@ -1454,11 +1607,26 @@ def retry_words(retry, provider=""):
     ("Rate limit exceeded: 100/minute" during a Nextcloud request). One it cannot reach
     says so, and where to check it, at once; the provider's words, a line of 125
     characters the row cut, are the log's."""
-    who = f"Your AI provider ({provider})" if provider else "Your AI provider"
+    who = provider_who(provider)
     if not UNREACHABLE.search(retry):
         return f"{who}: {retry}"
     tail = re.search(r" · ((?:next )?try [\d:]+)$", retry)
     return f"Can't reach {who[0].lower()}{who[1:]}" + (f" · {tail.group(1)}" if tail else "") + " · patina ai login checks it"
+
+
+def retry_short(retry, provider=""):
+    """Why the agent tries its provider again, in the few words the status row has room
+    for: "rate limit at api.example.eu", not the provider's words, which KRunner cut in
+    the middle ("Yo…limit exceeded"); they are the row under it (`retry_words`)."""
+    where = provider_label(provider) or "the provider"
+    tail = re.search(r" · ((?:next )?try [\d:]+)$", retry)
+    if UNREACHABLE.search(retry):
+        short = f"can't reach {where}"
+    elif RATE.search(retry):
+        short = f"rate limit at {where}"
+    else:
+        return head(retry)
+    return short + (f" · {tail.group(1)}" if tail else "")
 
 
 # A model may end its turn after it thought, without a word or a step (Qwen 3.6 did it
@@ -1479,8 +1647,9 @@ LOGIN_ROW = ("Log in to the agent's provider", "Enter opens the login in a termi
 
 
 def needs_login(text):
-    """True for an error that says the provider has no key (NO_KEY)."""
-    return "has no key yet, so the agent cannot answer" in text
+    """True for an error that says the provider has no key (NO_KEY), or refused it."""
+    return "has no key yet, so the agent cannot answer" in text or ") refused its key. Check it with" in text \
+        or text.startswith("Your AI provider refused its key")
 # A reply whose message never completed although the agent is idle: its server stopped
 # (or was killed) mid-answer and a new one read the conversation; the text it has is cut
 # off, and showed as a finished answer.
@@ -1559,8 +1728,9 @@ def answer_of(messages):
     it got there, not the answer; all it said when nothing follows the last step;
     UNFINISHED after it when it took steps and said nothing since, or announced more;
     NO_ANSWER when it did neither. When the last thing in the reply is a step the user
-    denied, what it said before that step, what ran before it and that it stopped there:
-    opencode ends the turn on a Deny, and the words before read as if it went on. A Stop
+    denied, that it stopped there, what ran before it and what it said before that step,
+    as what it had planned: opencode ends the turn on a Deny, and the words before read
+    as if it went on. A Stop
     of the user's keeps what it wrote."""
     said, steps, error = reply_of(messages)
     parts = [p for p in reply_parts(messages) if p.get("type") in ("text", "tool")
@@ -1571,7 +1741,7 @@ def answer_of(messages):
         ran = [w for w in (step_words(p) for p in parts[:-1] if p["type"] == "tool"
                            and (p.get("state") or {}).get("status") in ("completed", "error")) if w]
         before = ["What ran before it: " + ("… · " if len(ran) > 4 else "") + " · ".join(ran[-4:])] if ran else []
-        return said[-1:] + before + [DENIED]
+        return [DENIED_AFTER if ran else DENIED] + before + [PLANNED + w for w in said[-1:]]
     if error == "Aborted":
         return (after or said[-1:]) + [STOPPED]
     if cut_off(messages):
@@ -1589,6 +1759,25 @@ def answer_of(messages):
 
 def last_user(messages):
     return max((i for i, m in enumerate(messages) if m["info"].get("role") == "user"), default=-1)
+
+
+def answered_meanwhile(messages, ended=False):
+    """The conversation up to the last request, when the agent was still answering the
+    one before as the last was sent (opencode queues a follow-up and ends that answer
+    first), else None: what is read after the last request alone showed "Nothing said
+    yet" for a minute while that answer streamed, and it was never shown. `ended`: only
+    once that answer is stamped complete, after the last request: one cut off long ago
+    has no stamp either."""
+    i = last_user(messages)
+    before = messages[:i] if i > 0 else []
+    last = next((j for j in range(len(before) - 1, -1, -1) if before[j]["info"].get("role") == "assistant"), None)
+    if last is None or last < last_user(before):
+        return None
+    asked = (messages[i]["info"].get("time") or {}).get("created")
+    times = before[last]["info"].get("time")
+    if not asked or not isinstance(times, dict) or (times.get("completed") or (0 if ended else asked)) < asked:
+        return None
+    return before
 
 
 # What a model thinks, in its text as tags ("<think>…</think>", one still open)
@@ -1623,7 +1812,15 @@ def reply_of(messages):
         info = message["info"]
         if info.get("role") == "assistant" and info.get("error"):
             data = info["error"].get("data") or {}
-            error = data.get("message") or info["error"].get("name", "error")
+            error = str(data.get("message") or info["error"].get("name", "error"))
+            # the provider's status and code, which say a refused key where its words may not
+            told = [f"HTTP {data['statusCode']}"] if isinstance(data.get("statusCode"), int) else []
+            code = data.get("code") or (re.search(r'"code"\s*:\s*"([\w.-]+)"', str(data.get("responseBody") or ""))
+                                        or [None, None])[1]
+            told += [str(code)] if code else []
+            told = [t for t in told if t not in error]
+            if told:
+                error += f" ({', '.join(told)})"
     return said, steps, error
 
 
@@ -1840,13 +2037,45 @@ def markup(text):
     return html.escape(text, quote=False).replace("\n", "<br>")
 
 
-def rich(text):
+_accent = {}  # the desktop's accent colour, by the mtime of the file it is read from
+
+
+def accent():
+    """The desktop's accent colour as "#rrggbb", from Plasma's kdeglobals (the accent the
+    user picked, else the colour scheme's focus colour), or "" without one."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "kdeglobals"
+    seen = mtime(path)
+    if seen not in _accent:
+        found = ""
+        try:
+            config = configparser.ConfigParser(strict=False, interpolation=None)
+            config.read_string(path.read_text(errors="replace"))
+            for section, key in (("General", "accentcolor"), ("Colors:View", "decorationfocus")):
+                rgb = config.get(section, key, fallback="").split(",")
+                if len(rgb) >= 3 and all(c.strip().isdigit() for c in rgb[:3]):
+                    found = "#" + "".join(f"{min(int(c), 255):02x}" for c in rgb[:3])
+                    break
+        except (OSError, configparser.Error):
+            pass
+        _accent.clear()
+        _accent[seen] = found
+    return _accent[seen]
+
+
+# A number and its unit, which a row's wrap split ("2.1 / GB"): joined by a no-break space
+UNIT = re.compile(r"(\d) +(?=(?:[KMGTP]i?B|[kKMGTP]?B|bytes?|°C|ms|min|s|h|[kMG]?Hz|W|V|px|dpi|fps)(?![\w/]))")
+
+
+def rich(text, color=None):
     """An answer as KRunner's styled text: escaped, and the Markdown a model writes
     whatever it is told, read as far as a row can show it: **bold** and *italics*, a
     heading as a bold line, a list's dash as a bullet, a table's row with · between its
-    cells, a link as its words, a quote without its mark, and code without its
-    backticks and fences. A code block's lines stay as written, their indent too: a
+    cells, a link as its words, a quote without its mark, code without its backticks
+    and fences, and inline code in the desktop's accent colour (`color`, `accent()`;
+    "" for none: a notification's markup has no colour), as written. A number and its
+    unit stay on one line. A code block's lines stay as written, their indent too: a
     `# comment` in it was a heading."""
+    color = accent() if color is None else color
     lines, code = [], False
     for line in text.split("\n"):
         bare = line.strip()
@@ -1862,9 +2091,15 @@ def rich(text):
         if bare.startswith("|") and bare.endswith("|") and len(bare) > 1:
             line = " · ".join(cell.strip() for cell in bare.strip("|").split("|"))
         line = re.sub(r"^\s*>\s?", "", line)  # a quote's mark
+        spans = []  # inline code, kept as written, away from what reads bold and italics
+
+        def keep(m, spans=spans):
+            spans.append(html.escape(m.group(1), quote=False))
+            return f"\x02{len(spans) - 1}\x03"
+        line = re.sub(r"`([^`\n]+)`", keep, line)
         line = re.sub(r"\[([^\]\n]+)\]\([^)\s]+\)", r"\1", line)  # a link: its words
         line = line.replace("\\*", "\x00").replace("\\_", "\x01")  # escaped by the model: shown as written
-        line = html.escape(line, quote=False).replace("`", "")
+        line = UNIT.sub("\\1\u00a0", html.escape(line, quote=False).replace("`", ""))
         heading = re.match(r"\s*#{1,6}\s+(.*)", line)
         if heading:
             line = "**" + heading.group(1).replace("**", "") + "**"
@@ -1873,6 +2108,8 @@ def rich(text):
         line = re.sub(r"(?<![\w*])\*(?![\s*])([^*]+?)(?<![\s*])\*(?![\w*])", r"<i>\1</i>", line)
         line = re.sub(r"(?<![\w_])_(?![\s_])([^_]+?)(?<![\s_])_(?![\w_])", r"<i>\1</i>", line)
         line = line.replace("**", "")  # a bold a cut left open
+        line = re.sub(r"\x02(\d+)\x03", lambda m, spans=spans: (f'<font color="{color}">{spans[int(m.group(1))]}</font>'
+                                                              if color else spans[int(m.group(1))]), line)
         lines.append(line.replace("\x00", "*").replace("\x01", "_"))
     return "<br>".join(lines)
 
@@ -1927,6 +2164,8 @@ def asked_for(p, messages=()):
     if p.get("permission") == "edit" and meta.get("filepath"):
         return "\n".join([str(meta["filepath"])] + changed_lines(meta.get("diff")))
     patterns = p.get("patterns") or []
+    if p.get("permission") == "grep" and meta.get("path"):  # what it looks for, and where
+        return f"{', '.join(patterns) or '*'} in {meta['path']}"
     if patterns in ([], ["*"]):
         told = ", ".join(given_words(tool_input(p, messages)))
         if told:
@@ -1964,20 +2203,55 @@ def asks(p):
 
 def always_offered(p):
     """True when Always may be offered: only for commands that look and nothing else
-    (LOOK_ONLY), since opencode's rule for it lets any arguments through, in every
-    conversation, and for opencode's tools that only look (ALWAYS_KINDS). A change to a
-    file, a service's tool and any other command offer Allow once and Deny.
+    (LOOK_ONLY), since its rule (kortex's, `always_rules`) lets any arguments through,
+    in every conversation, and for opencode's tools that only look (ALWAYS_KINDS). A
+    change to a file, a service's tool and any other command offer Allow once and Deny.
     opencode says what its rule would be (`always`); Hermes does not, so there the
     command itself decides, each of its parts, cut where a shell would cut it."""
     rules = p.get("always")
     if rules is None:
-        # Hermes names no rule. Its Always is kept for good, for every command of the
-        # kind that asked ("sudo with privilege flag": every sudo).
+        # Hermes names no rule; its own Always held for every command of the kind that
+        # asked ("sudo with privilege flag": every sudo), and kortex's for the program.
         command = " ".join(p.get("patterns") or [])
         return all(looks_only(part) for part in re.split(r"&&|\|\||[;|\n]", command))
     if p.get("permission") == "bash":
         return all(looks_only(rule) for rule in rules)
     return p.get("permission") in ALWAYS_KINDS
+
+
+def always_rules(p):
+    """The shape of the steps an Always covers, as kortex keeps it: (the kind of step,
+    its rules as opencode writes them, "ls *"). opencode names the rules for a step;
+    for Hermes, which names none, the command's program and `*`."""
+    if p.get("always") is not None and p.get("permission") != "bash":
+        return p.get("permission", ""), ["*"]
+    rules = [r for r in p.get("always") or [] if isinstance(r, str) and r.strip()]
+    if not rules:
+        words = " ".join(p.get("patterns") or []).split()
+        rules = [" ".join(words[:2 if " ".join(words[:2]) in LOOK_ONLY else 1]) + " *"] if words else []
+    return "bash", rules
+
+
+def always_covers(kept, p):
+    """True when the user's Always, kept by kortex (`kept`: "kind rule" lines), answers
+    this step: a step of the kind it was given for that only looks and, for a command,
+    one alone, without a redirect, a substitution or a second command (`looks_only`),
+    whose words start as a kept rule's do. Those always ask."""
+    kind, _rules = always_rules(p)
+    if kind != "bash":
+        return p.get("permission") in ALWAYS_KINDS and f"{kind} *" in kept
+    command = (p.get("metadata") or {}).get("command")
+    if not isinstance(command, str) or not command.strip():
+        command = "\n".join(p.get("patterns") or [])
+    if not looks_only(command) or risk(p)[0] != "Only looks":
+        return False
+    given = command.split()
+    for line in kept:
+        rule_kind, _, rule = line.partition(" ")
+        words = rule.removesuffix("*").split()
+        if rule_kind == "bash" and words and (given[:len(words)] == words if rule.endswith("*") else given == words):
+            return True
+    return False
 
 
 def rule_words(p):
@@ -2105,10 +2379,10 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
         first = False
         matches.append(match("allow" + SEP + p["id"], ALLOW_ONCE, "dialog-ok-apply", at - 0.01, "Enter"))
         if always_offered(p) and (p.get("always") or p.get("always") is None) and (not held or p.get("always") is None):
-            # opencode keeps the rule for every conversation, until its server stops:
-            # `ls *` lets any ls through
-            matches.append(match("always" + SEP + p["id"], f"Always allow: {rule_words(p)}\nIn every conversation, "
-                                 "until the agent restarts", "media-playlist-repeat", at - 0.02, "Enter", (), True))
+            # kortex keeps it, for every conversation: a command alone, without a
+            # redirect or a second command, starting as this one does
+            matches.append(match("always" + SEP + p["id"], f"Always allow: {rule_words(p)}\n{ALWAYS_COVERS}",
+                                 "media-playlist-repeat", at - 0.02, "Enter", (), True))
         elif handover and not held:
             matches.append(match("rest" + SEP + p["id"], f"{ALLOW_REST}\n{STILL_ASKS}", "dialog-ok-apply", at - 0.02,
                                  "Enter", (), True))
@@ -2132,7 +2406,8 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
     for name, why in sorted((state.get("failed") or {}).items()):
         # a service that did not start: the agent answers without it
         matches.append(match("info" + SEP + "service" + SEP + name, SERVICE_DOWN.format(
-            name=name, why=f": {why}" if why else ""), "dialog-warning", 0.72, "A connected service", (), True))
+            title=service_title(name), name=name, why=f": {why}" if why else ""), "dialog-warning", 0.72,
+            "A connected service", (), True))
     status, retry = state["status"]
     cutting = cut_off(state["messages"])
     if cutting and not cut and status == "idle":
@@ -2148,24 +2423,37 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
         # holds still while a row asks, to be clicked
         matches.append(match("answer", "Waiting for your answer", ICON, 0.7, agent, actions))
     elif working:
+        messages = state["messages"]
+        queued = answered_meanwhile(messages) if not reply_parts(messages) else None
+        if queued is not None:  # the answer before a follow-up, still on its way: its words and steps
+            messages = queued
+            said, steps, _error = reply_of(messages)
         took = f"{len(steps)} step{'s' if len(steps) > 1 else ''} so far" if steps else ""
         if status == "retry":
             line = "Retrying" + (f" · {seconds(elapsed)}" if elapsed is not None else "")
-            line += f" · {retry_words(retry, provider_of(state['messages']))}" if retry else ""
+            line += f" · {retry_short(retry, provider_of(state['messages']))}" if retry else ""
         else:
-            thinking, words = latest_of(state["messages"])
+            thinking, words = latest_of(messages)
             line = ("Thinking" if thinking else "Working") + (f" · {seconds(elapsed)}" if elapsed is not None else "")
             # its thoughts, or what it does; its words are the row below
-            words = head(words) if thinking and words else doing(state["messages"]) or took
+            words = head(words) if thinking and words else doing(messages) or took
             if words:
                 line += " · " + words
         matches.append(match("answer", line, ICON, 0.7, agent, actions))
-        if status != "retry" or said or steps:  # a provider not reached: no rows that say nothing came
+        # the same rows while the provider is retried, so the palette holds still: the
+        # provider's words are the row of the agent's then
+        if status == "retry" and retry:
+            matches.append(match("info" + SEP + "said", retry_words(retry, provider_of(state["messages"])),
+                                 "dialog-messages", 0.69, "Your AI provider's words"))
+        else:
             latest = last_sentence(said[-1]) if said else ""
             matches.append(match("info" + SEP + "said", latest or "Nothing said yet", "dialog-messages", 0.69,
                                  "The agent's words"))
-            matches.append(match("info" + SEP + "done", done_so_far(state["messages"]), "view-list-details", 0.68,
-                                 "Its steps, each in a word"))
+        matches.append(match("info" + SEP + "done", done_so_far(messages), "view-list-details", 0.68,
+                             "Its steps, each in a word"))
+        if queued is not None:
+            matches.append(match("info" + SEP + "next", NEXT_WAITS, "dialog-information", 0.675,
+                                 head(asked_last(state["messages"]), 60)))
         if rest:
             n = len(ran)
             matches.append(match("ask-again", f"{ALLOW_REST}: on" + (f" · {n} step{'s' if n > 1 else ''} ran on it"
@@ -2204,6 +2492,9 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
     elif said or steps or cutting or error:
         took = f" · {len(steps)} step{'s' if len(steps) > 1 else ''}" if steps else ""
         said = "\n".join(answer_of(state["messages"]))
+        before = answered_meanwhile(state["messages"], ended=True)
+        if before is not None:  # the answer to the request before, which ended after this one was sent
+            said = "\n".join(answer_of(before)) + f"\n\n**To “{head(asked_last(state['messages']), 60)}”:**\n" + said
         shown = shorten(said)
         matches.append(match("answer", rich(shown), ICON, 0.7,
                              (agent + " · " if agent else "") + "Enter copies" + took, ["copy", "terminal"], True,
@@ -2226,8 +2517,15 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
 # A connected service whose server did not start (the test round of 30 November 2026:
 # Nextcloud's, "Connection closed", and the agent's answer advised a client patina does
 # not install)
-SERVICE_DOWN = ("{name} did not start, so the agent cannot use it{why}\nCheck your network, then connect it again "
-                "with patina ai connect {name}, or in the agent's own settings.")
+SERVICE_DOWN = ("{title} did not start, so the agent cannot use it{why}\nCheck your network, then connect it again "
+                "with patina ai connect {name}.")
+# The names of patina's presets (defaults/services.yaml there), as the welcome says them
+SERVICE_TITLES = {"nextcloud": "Nextcloud", "github": "GitHub", "linear": "Linear", "notion": "Notion"}
+
+
+def service_title(name):
+    """A connected service's name as people write it: "Nextcloud" for `nextcloud`."""
+    return SERVICE_TITLES.get(name.lower(), name[:1].upper() + name[1:])
 
 
 def asked_last(messages):
@@ -2239,10 +2537,15 @@ def asked_last(messages):
                     if p.get("type") == "text" and not p.get("synthetic")).strip()
 
 
-def ending(messages):
+def ending(messages, meanwhile=True):
     """How the agent's reply to the last request ended, for a notification: its summary
     and body. Its last words, not the steps it took: after a task they say how it went,
-    and a plain answer is its last words anyway. Cut at a word's end."""
+    and a plain answer is its last words anyway. Cut at a word's end. The answer to the
+    request before comes first when it ended after this one was sent (`meanwhile`)."""
+    before = answered_meanwhile(messages, ended=True) if meanwhile else None
+    if before is not None:
+        summary, body = ending(messages, False)
+        return summary, head(ending(before, False)[1], MAX_NOTE // 2) + "\n" + body
     said, _steps, error = reply_of(messages)
     if error and error != "Aborted":
         return f"{NAME} stopped", why_stopped(messages, error)
@@ -2252,8 +2555,8 @@ def ending(messages):
     end = answer[-1]
     if end == NO_ANSWER:
         return f"{NAME} stopped", NO_ANSWER + " Show opens the conversation, to ask again."
-    if end == DENIED:
-        return f"{NAME} answered", DENIED
+    if answer[0] in (DENIED, DENIED_AFTER):
+        return f"{NAME} answered", head("\n".join(answer), MAX_NOTE)
     if end in (UNFINISHED, STOPPED, THOUGHT_ONLY):
         before = answer[-2] if len(answer) > 1 else ""
         body = (head(before, MAX_NOTE - len(end) - 1) + "\n" if before else "") + end
@@ -2313,7 +2616,7 @@ class Kortex:
     `request`): the palette says how long it has been at it, and while KRunner is closed
     one notification says that the agent works on it, then what it answered."""
 
-    def __init__(self, agent, desktop, now=time.monotonic, background=at_once, memory=None):
+    def __init__(self, agent, desktop, now=time.monotonic, background=at_once, memory=None, always=None):
         self.agent = agent
         self.desktop = desktop
         self.now = now
@@ -2353,10 +2656,16 @@ class Kortex:
         # until the agent has replied; a notification says so then.
         self.earlier = {}
         self.earlier_asks = {}  # the steps that ask in those conversations: their session, by request id
+        self.earlier_questions = {}  # and the agent's questions there: (session, question) by (id, index)
+        # Since when a conversation waits for the user's answer, by session: a question
+        # left unanswered kept kortex and its server from stopping, for good
+        self.waits_since = {}
+        self.sends, self.last_new = 0, 0  # the requests made so far; the last that began a conversation
         self.rest = None  # the conversation whose request the user allowed the rest of
         self.ran = []  # what ran on that yes, without a row of its own, for the answer to say
         self.asks = {}  # the notification that asks, by the step's request id or the question's (id, index)
         self.quiet_at = None  # when the agent's server said last that nothing of it works
+        self.busy_since = None  # since when the server kortex started runs and does not answer in time
         # The conversation shown last, kept across a restart of kortex: after one, `kortex ›`
         # showed nothing and the list's examples.
         self.memory = memory
@@ -2366,6 +2675,13 @@ class Kortex:
             kept = []
         if len(kept) == 2 and kept[0] == agent.title:
             self.session = kept[1]
+        # The user's Always, kept by kortex and not by the agent ("kind rule" lines, as
+        # "bash ls *"), across restarts in `always` (~/.config/kortex/always)
+        self.always = always
+        try:
+            self.kept = {line.strip() for line in always.read_text().splitlines() if line.strip()} if always else set()
+        except OSError:
+            self.kept = set()
 
     @property
     def handover(self):
@@ -2533,7 +2849,9 @@ class Kortex:
                      "The agent starts first" if starts else self.agent.title)
 
     def unreachable_match(self):
-        return match("problem", "The agent is not reachable", "dialog-error", 1.0, self.unreachable)
+        busy = " is busy: " in self.unreachable
+        return match("problem", "The agent is busy" if busy else "The agent is not reachable", "dialog-error", 1.0,
+                     self.unreachable)
 
     def anything(self, query):
         """Any search, offered to the agent ("Ask kortex: …" reads as something to
@@ -2594,6 +2912,9 @@ class Kortex:
         self.refresh()
         if self.unreachable:
             return matches + [self.unreachable_match()]
+        if self.busy_since is not None:
+            matches.append(match("waiting", "The agent is busy, your request waits", ICON, 0.97,
+                                 f"{self.agent.title} is slow to answer; kortex asks again"))
         state = self.current()
         if not state:
             return matches + [self.waiting_match()]
@@ -2618,7 +2939,8 @@ class Kortex:
         if self.parse(self.shown)[0] == "list":
             return repr((self.sessions, self.unreachable))
         return repr((self.session, self.current(), self.problem, self.waiting, self.unreachable, self.elapsed(),
-                     self.rest, len(self.ran), self.handover))
+                     self.busy_since is not None,
+                     self.rest, len(self.ran), self.handover, len(self.earlier_asks), len(self.earlier_questions)))
 
     def refresh(self, start=True):
         """Ask the agent for the conversation in the background; the tick shows what
@@ -2641,6 +2963,12 @@ class Kortex:
             }
 
         def fetched(state, error):
+            if isinstance(error, Busy):
+                self.busy_since = self.busy_since or self.now()
+                if self.now() - self.busy_since < BUSY_WAIT:
+                    return  # what is shown stays, said to wait; the next tick asks again
+            else:
+                self.busy_since = None
             if error is not None and http_status(error) == 404 and session == self.session and not self.waiting:
                 # a conversation the agent no longer has (kept from before a restart)
                 log("the agent has no such conversation; showing none")
@@ -2655,6 +2983,8 @@ class Kortex:
                 # was answered, and would show again, or be told of in a notification.
                 state["permissions"] = [p for p in state["permissions"] if p["id"] not in self.replied]
                 self.state = (session, state)
+                self.run_always(state)
+                self.note_waits(session, state)
                 if self.rest == session:
                     self.run_rest(state)
                 if (self.problem and self.problem_was not in ("Not sent", "No answer")
@@ -2670,6 +3000,29 @@ class Kortex:
 
         self.work(fetch, fetched, "state")
 
+    def keep_always(self, p):
+        """The user's Always on a step: its shape kept by kortex, for every conversation."""
+        kind, rules = always_rules(p)
+        new = {f"{kind} {rule}" for rule in rules} - self.kept
+        if not new:
+            return
+        self.kept |= new
+        log(f"always allowed from now on: {', '.join(sorted(new))}")
+        if self.always is None:
+            return
+        try:
+            self.always.parent.mkdir(parents=True, exist_ok=True)
+            self.always.write_text("".join(f"{line}\n" for line in sorted(self.kept)))
+        except OSError as e:
+            log(f"the Always is kept until kortex stops: {e}")
+
+    def run_always(self, state):
+        """Answer once each step the user's Always covers (`always_covers`), without a row."""
+        for p in list(state["permissions"]):
+            if p["id"] != UNREADABLE["id"] and always_covers(self.kept, p):
+                log(f"allowed on the user's Always: {' '.join(asked_for(p).split())[:120]}")
+                self.reply(state, p["id"], "allow-once")
+
     def run_rest(self, state):
         """The user allowed the rest of this request: a step that asks and is not held
         (`risk`) is allowed once, without a row; the answer says what ran so."""
@@ -2684,6 +3037,7 @@ class Kortex:
     def reply(self, state, request, action):
         """Answer a step that asks, and take it from what is shown and told of."""
         self.replied.add(request)
+        self.waits_since.clear()  # an answer: things move again, and are waited for anew
         if state:  # answered: KRunner shows it again without it
             state["permissions"] = [p for p in state["permissions"] if p["id"] != request]
 
@@ -2704,6 +3058,8 @@ class Kortex:
         asked = next((p for p in (state or {}).get("permissions", []) if p["id"] == request), None)
         if action == "allow-always" and asked and not always_offered(asked):
             return  # not offered for this row; nothing is answered
+        if action == "allow-always" and asked:
+            self.keep_always(asked)
         if action == "rest":
             if not asked or not self.handover or risk(asked)[1]:
                 return  # not offered for this row either
@@ -2715,15 +3071,20 @@ class Kortex:
         if action in REPLIES:
             self.reply(state, request, action)
 
-    def pick(self, request, index, label):
+    def pick(self, request, index, label, asked=None):
         """The user's answer to a question of the agent's: sent once every question of
-        its request has one; the notification that asked it goes."""
+        its request has one; the notification that asked it goes. `asked`: the question,
+        when it is of a conversation left (`earlier_questions`)."""
         state = self.current()
-        asked = [q for q in (state or {}).get("questions", []) if q["id"] == request]
+        if asked is None:
+            asked = [q for q in (state or {}).get("questions", []) if q["id"] == request]
+        self.earlier_questions.pop((request, index), None)
+        self.waits_since.clear()  # an answer: things move again, and are waited for anew
         if asked:
             picked = self.answers.setdefault(request, {})
             picked[index] = [label]
-            state["questions"] = self.unanswered(state["questions"])
+            if state:
+                state["questions"] = self.unanswered(state["questions"])
             if len(picked) >= asked[0]["of"]:  # every question of the request has its answer
                 answers = [picked[i] for i in sorted(picked)]
                 del self.answers[request]
@@ -2748,20 +3109,32 @@ class Kortex:
             self.rest, self.ran = None, []  # a yes for the rest was for the request before
             self.request, self.asked_at, self.told, self.followed = arg, self.now(), 0, False
             self.put_off, self.retrying_since = False, None
+            self.sends += 1
+            mine, at = self.sends, self.asked_at
+            if kind == "ask":
+                self.last_new = mine
             log(f"asking {self.agent.title}" + (" in the conversation" if kind == "continue" else ""))
 
             def send():
                 # A model whose provider has no key: said now, and the request not sent
                 # (opencode took it and said why only on its event stream).
-                reason = self.agent.not_ready() if hasattr(self.agent, "not_ready") else None
+                reason = until_free(self.agent.not_ready) if hasattr(self.agent, "not_ready") else None
                 if reason:
                     raise NotReady(reason)
                 if kind == "ask" or not self.session:
                     self.session = self.agent.new_session(head(arg, 60))
                 self.agent.add_services()
                 self.agent.ask(self.session, arg)
+                return self.session
 
-            def sent(_result, error):
+            def sent(session, error):
+                if mine != self.sends:
+                    # Another request was made before this one reached the agent: once it
+                    # has a conversation that a later request left, it is followed there
+                    # (`earlier`), as one left after it was sent is; it was lost.
+                    if not error and session and self.last_new > mine:
+                        self.earlier[session] = (arg, at)
+                    return
                 self.waiting = ""
                 if not error:
                     # What is known of the conversation is from before this request: a
@@ -2941,10 +3314,12 @@ class Kortex:
         if action.startswith("option-"):  # an answer to the agent's question
             key = next((r for r, n in self.asks.items() if n == note and isinstance(r, tuple)), None)
             q = next((q for q in (self.current() or {}).get("questions", []) if (q["id"], q["index"]) == key), None)
+            left = self.earlier_questions.get(key) if q is None else None  # one of a conversation left
+            q = q or (left and left[1])
             i = int(action.removeprefix("option-")) if action.removeprefix("option-").isdigit() else -1
             if q and 0 <= i < len(q["options"]):
                 self.last_activity = self.now()
-                self.pick(q["id"], q["index"], q["options"][i])
+                self.pick(q["id"], q["index"], q["options"][i], [q] if left else None)
             return
         self.show(note)
 
@@ -2985,7 +3360,7 @@ class Kortex:
             return
         log(f"{summary} after {seconds(self.now() - self.asked_at)}")
         if self.shown is None:  # an answer's Markdown read, as in the palette
-            self.notify(summary, rich(body or "Done."), max(self.told, 0), styled=True)
+            self.notify(summary, rich(body or "Done.", ""), max(self.told, 0), styled=True)
         self.asked_at = None
         self.rest = None  # the yes was for this request; `ran` stays for its answer to show
 
@@ -3026,7 +3401,10 @@ class Kortex:
             self.notify(f"{NAME} waits for the provider", f"{retry_words(why, provider_of(state['messages']))}\n{self.request}\nIt tries again by "
                         "itself. Show opens the conversation, where Stop ends it.", max(self.told, 0), follows=True)
             return
-        if self.shown is None and not self.told and self.now() - self.asked_at >= TELL_AFTER:
+        if (self.shown is None and not self.told and self.now() - self.asked_at >= TELL_AFTER
+                and not state["permissions"] and not state.get("questions")):
+            # not while a step or a question waits: its own notification asks, and
+            # "working on it" after it read as if the agent went on
             log("KRunner closed while the agent works; a notification follows the request")
             self.told = -1  # asked for; its id comes with the notification server's answer
             self.notify(f"{NAME} is working on it", f"{self.request}\nA notification follows when it answers.",
@@ -3037,11 +3415,14 @@ class Kortex:
         notification when one asks first and when the agent has replied, whose Show
         opens that conversation. One whose server stopped is dropped: nothing comes."""
         for session, (request, _at) in list(self.earlier.items()):
+            if self.waits_long(session):
+                continue  # left unanswered for a quarter of an hour: kortex may stop
             def fetch(session=session):
                 if not self.agent.url or self.agent.stopped():
                     return None
                 return {"messages": self.agent.messages(session), "status": self.agent.status(session),
-                        "permissions": self.agent.permissions(session)}
+                        "permissions": self.agent.permissions(session),
+                        "questions": self.unanswered(self.agent.questions(session))}
 
             def fetched(state, error, session=session, request=request):
                 if error:
@@ -3050,8 +3431,20 @@ class Kortex:
                     self.earlier.pop(session, None)
                     self.forget_earlier_asks(session)
                     return
+                self.run_always(state)
                 waiting = [p for p in state["permissions"] if p["id"] not in self.replied]
                 self.forget_earlier_asks(session)
+                self.note_waits(session, state)
+                for q in state["questions"]:
+                    # a question of the agent's there: told, with its answers as buttons, and
+                    # a row in the palette, as a step that asks is (the test round of 8 December)
+                    key = (q["id"], q["index"])
+                    self.earlier_questions[key] = (session, q)
+                    if key not in self.notified:
+                        self.notified.add(key)
+                        self.notify(f"{NAME} asks you", markup(head(request, 60)) + "<br>" + markup(
+                            q["question"] + "".join(f"\n• {o}" for o in q["options"])), session=session, styled=True,
+                            asks=key, actions=[(f"option-{i}", o) for i, o in enumerate(q["options"][:3])])
                 for p in waiting:
                     self.earlier_asks[p["id"]] = session
                     if p["id"] not in self.notified:
@@ -3065,23 +3458,41 @@ class Kortex:
                         and (reply_of(state["messages"])[2] or state["status"][0] == "idle")):
                     self.earlier.pop(session, None)
                     self.forget_earlier_asks(session)
+                    self.waits_since.pop(session, None)
                     summary, body = ending(state["messages"])
                     log(f"{summary} in an earlier conversation")
-                    self.notify(summary, markup(head(request, 60)) + "<br>" + rich(body), session=session, styled=True)
+                    self.notify(summary, markup(head(request, 60)) + "<br>" + rich(body, ""), session=session,
+                                styled=True)
 
             self.work(fetch, fetched, "earlier" + SEP + session)
 
     def forget_earlier_asks(self, session):
-        """The steps of a conversation left that asked are no longer waited for there."""
+        """The steps and questions of a conversation left that asked are no longer waited
+        for there."""
         for request in [r for r, s in self.earlier_asks.items() if s == session]:
             del self.earlier_asks[request]
+        for key in [k for k, (s, _q) in self.earlier_questions.items() if s == session]:
+            del self.earlier_questions[key]
+
+    def note_waits(self, session, state):
+        """Keep since when a conversation waits for the user's answer."""
+        if state.get("permissions") or state.get("questions"):
+            self.waits_since.setdefault(session, self.now())
+        else:
+            self.waits_since.pop(session, None)
+
+    def waits_long(self, session):
+        """True when a conversation has waited for the user's answer for kortex's idle time:
+        it no longer keeps kortex and the agent's server from stopping."""
+        since = self.waits_since.get(session)
+        return since is not None and self.now() - since >= IDLE_EXIT
 
     def earlier_waiting(self):
         """The rows of requests in conversations left that wait for a yes: Enter switches
         to the conversation, where the step's rows answer it. A request waiting there
         was seen nowhere in the palette (the test round of 30 November 2026)."""
         rows, seen = [], set()
-        for session in self.earlier_asks.values():
+        for session in [*self.earlier_asks.values(), *(s for s, _q in self.earlier_questions.values())]:
             if session in seen or session not in self.earlier:
                 continue
             seen.add(session)
@@ -3098,8 +3509,9 @@ class Kortex:
         next look at the conversation fetches it."""
         self.follow_earlier()
         state = self.current() or {}
-        if (self.shown is not None or self.asked_at is not None or self.waiting or not state
-                or state["status"][0] != "idle" or state.get("permissions") or state.get("questions")):
+        if ((self.shown is not None or self.asked_at is not None or self.waiting or not state
+                or state["status"][0] != "idle" or state.get("permissions") or state.get("questions"))
+                and not (self.shown is None and self.waits_long(self.session))):
             self.refresh(start=False)
         for p in (self.current() or {}).get("permissions", []):
             if p["id"] not in self.logged:
@@ -3145,16 +3557,20 @@ class Kortex:
         agent, no panel open on it and nothing of the agent's at work, which its server
         is asked for: a task given in the panel was stopped mid-step after a quarter of
         an hour without a palette."""
-        if self.now() - self.last_activity < IDLE_EXIT or self.jobs or self.earlier:
+        if self.now() - self.last_activity < IDLE_EXIT or self.jobs:
+            return False
+        # a conversation that waits for an answer the user has not given in that time
+        # keeps nothing running: the agent's server says it is busy all the while
+        if any(not self.waits_long(session) for session in self.earlier):
             return False
         if self.panel_of and self.desktop.alive(self.panel_of[0]):
             return False
         state = self.current()
-        if not (self.down or not state or state["status"][0] == "idle"):
+        if not (self.down or not state or state["status"][0] == "idle" or self.waits_long(self.session)):
             return False
         if self.quiet_at is None or self.now() - self.quiet_at > 5:
             def heard(busy, _error):  # a server that does not answer is quiet
-                if busy:
+                if busy and not any(self.waits_long(session) for session in self.waits_since):
                     self.last_activity, self.quiet_at = self.now(), None
                 else:
                     self.quiet_at = self.now()
@@ -3330,7 +3746,8 @@ def main():
 
     chosen = agent_name()
     agent = Hermes.from_environment() if chosen == "hermes" else Opencode.from_environment()
-    kortex = Kortex(agent, Desktop(), background=Worker(), memory=state_dir() / "session")
+    kortex = Kortex(agent, Desktop(), background=Worker(), memory=state_dir() / "session",
+                    always=config_dir() / "always")
 
     def to_dbus(m):
         match_id, text, icon, relevance, props = m

@@ -5,6 +5,85 @@ What changed in each release of kortex. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). patina pins a release in its
 `manifest/upstream.yaml`; the next `patina update` installs it where an AI agent is on.
 
+## [Unreleased]
+
+The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in patina).
+
+### Security
+
+- kortex keeps an Always itself and never hands the agent one: opencode's rule for it
+  (`ls *`) outranked patina's for redirects, so after one Always on an `ls`,
+  `ls ~ >> ~/.bashrc` wrote to the file without a row. kortex answers each later step
+  the Always covers once, and only a command alone: one with a redirect (`>`, `>>`,
+  `&>`), a substitution (`$( )`, backticks) or a second command (`;`, `&&`, `||`, a
+  pipe, a new line) asks as ever. The Always is kept across restarts in
+  `~/.config/kortex/always`, a line a rule; delete one to take it back.
+- A command that prints a file patina's read rules keep from the agent (a private key
+  in `~/.ssh`, a `.token` or `.key`, the keys under `~/.config/patina/services` and
+  `ai`, `~/.gnupg`) reads "Shows passwords and keys", and one that prints another
+  program's environment (`/proc/…/environ`, `cmdline`) "Shows other programs' passwords
+  and keys", where `cat ~/.ssh/id_ed25519` and `cat /proc/<pid>/environ` read "Only
+  looks". Both ask every time.
+- A search's row names the folder it searches ("searching files: secret in
+  ~/.config/patina"), and one in or above a place of keys reads "Shows passwords and
+  keys": one Allow on "searching files: secret" sent a service's token to the model.
+
+### Fixed
+
+- A key the provider refuses ("Invalid or inactive API token", HTTP 401 or 403) names
+  the provider, says "Check it with patina ai login" and has the login row under it,
+  as a missing key has; it read as the provider's bare words. opencode's status and
+  code for the error are kept beside them.
+- While the provider is retried, the status row is short and keeps the provider's
+  host ("Retrying · 1 min 34 s · rate limit at api.example.eu"), with the provider's
+  words in the row under it; KRunner cut the long line in the middle, provider and
+  all, and it read "Your AI provider (Your own · …)". A rate limit that stops the
+  request names the provider and says to wait a minute or pick another model.
+- The palette keeps its rows while the provider is retried: they went from four to two
+  and back on every try.
+- A question the agent asks in a conversation you left for another is told in a
+  notification with its answers as buttons, and has the "Another request waits for
+  your answer" row; it was told nowhere. Left unanswered for a quarter of an hour, it
+  no longer keeps kortex and the agent's server from stopping, which they never did.
+- A request made before the one before it reached the agent (two quick requests, or
+  one while "The agent starts first" showed) is followed in its conversation and its
+  answer told; it was no longer followed.
+- A follow-up sent while the agent still answers shows that answer on its way, with
+  "Your next message waits until this answer ends" under it, and then both answers,
+  in the palette and in the notification; it read "Nothing said yet" for a minute,
+  and the first answer was never shown.
+- A server kortex started that runs but does not answer in time (busy right after an
+  install, or on a loaded machine) reads "The agent is busy, your request waits" over
+  the rows kortex had, and is asked again for up to two and a half minutes; it read
+  "The agent is not reachable" and the request's rows were gone. A request sent while
+  it is busy is held and sent again only if it did not arrive: on its first request
+  after an install opencode fetches its plugin package and answers nothing for about a
+  minute, and a follow-up then was lost (the end-to-end test failed on it since 0.11.0).
+  A refused connection or a server that exited still reads as not reachable at once.
+- No "kortex is working on it" notification comes after one that asks, while kortex
+  waits for your answer.
+- A connected service that did not start is named as people write it ("Nextcloud did
+  not start"), and the rows say only `patina ai connect` and `patina ai login`, no
+  longer "or in the agent's own settings".
+
+### Changed
+
+- After Don't, stop here, the answer starts with "Stopped: you said no, nothing was
+  changed" ("so that step did not run" where steps ran before it), and what the agent
+  had said before the step follows as "What it had planned: …"; its "…doing so." came
+  first and read as done.
+- Inline code in an answer is set in the desktop's accent colour (Plasma's accent, from
+  `kdeglobals`), where it read as plain prose, and a number keeps its unit on its line
+  (a no-break space: "2.1 GB" was split across two lines).
+- "Ask kortex" comes first for requests that start with clean, free, delete, remove,
+  turn, connect, give, check and the like (lösche, entferne, verbinde, schalte in
+  German), and for any search of five words or more: "clean up my disk" came last,
+  under Plasma's results.
+- A program downloaded and run at once (`curl … | sudo sh`, `sh -c "$(wget …)"`) reads
+  "Downloads a program from the internet and runs it", with "as root" where it is;
+  what runs inside a substitution (`` echo `rm x` ``) and in a cron job a command
+  adds (`rm -rf` in a crontab line) is read for what it deletes and the like.
+
 ## [0.11.0] - 2026-11-30
 
 The fixes of patina's test round of 30 November 2026 (`docs/test-round.md` in patina).
