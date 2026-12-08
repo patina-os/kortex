@@ -68,7 +68,8 @@ TELL_AFTER = 3  # seconds a request runs before a closed KRunner gets a notifica
 SHOW_PROBLEM = 10  # seconds a failed answer, Stop or panel shows before a fetch that works clears it
 TELL_RETRY = 10  # seconds the provider is retried before a closed KRunner is told
 REFRESH_MS = 700
-BUSY_WAIT = 60  # seconds a busy server kortex started is asked again before it reads as not reachable
+BUSY_WAIT = 150  # seconds a busy server kortex started is asked again before it reads as not reachable
+SEND_WAIT = 150  # seconds a request is held for a busy server kortex started, then sent again if it is not there
 IDLE_EXIT = 15 * 60  # seconds without a request before kortex and its server stop
 CATEGORY_RELEVANCE = 100  # KRunner::QueryMatch::CategoryRelevance::Highest
 CATEGORY_LOWEST = 0  # ::Lowest, for "Ask kortex" below what a search finds
@@ -616,6 +617,19 @@ class Busy(AgentError):
     """The server kortex started runs but did not answer in time: busy, not gone."""
 
 
+def until_free(call, wait=SEND_WAIT):
+    """`call`'s result, asked again every few seconds while the server kortex started is
+    busy, for `wait` seconds at most; then its Busy is raised."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            return call()
+        except Busy:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(3)
+
+
 class NotReady(AgentError):
     """The agent cannot answer at all: its model's provider has no key (NO_KEY)."""
 
@@ -1037,14 +1051,33 @@ class Opencode(Server):
                 {"OPENCODE_SERVER_PASSWORD": self.password or ""})
 
     def new_session(self, title):
-        return self.request("POST", "/session", {"title": title})["id"]
+        return until_free(lambda: self.request("POST", "/session", {"title": title})["id"])
 
     def instructions_file(self):
         """The user's own instructions for opencode, which it reads beside a project's."""
         return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode" / "AGENTS.md"
 
     def ask(self, session, text):
-        self.request("POST", f"/session/{session}/prompt_async", {"parts": [{"type": "text", "text": text}]})
+        """Sends the request; a server that is busy (on its first request after an install
+        opencode fetches its plugin package and answers nothing for a minute) is asked
+        again until it answers, and the request is sent again only if it is not in the
+        conversation by then: it was lost, and the test saw it."""
+        since = time.time() * 1000 - 5000  # opencode's clock is this machine's, in ms
+
+        def send():
+            self.request("POST", f"/session/{session}/prompt_async", {"parts": [{"type": "text", "text": text}]})
+
+        def landed():
+            found = self.request("GET", f"/session/{session}/message", quiet=True) or []
+            return any(m.get("info", {}).get("role") == "user"
+                       and (m["info"].get("time") or {}).get("created", 0) >= since
+                       and any(p.get("type") == "text" and p.get("text") == text for p in m.get("parts") or [])
+                       for m in found if isinstance(m, dict))
+
+        try:
+            send()
+        except Busy:
+            until_free(lambda: landed() or send())
 
     def not_ready(self):
         """Why opencode cannot answer at all, said before a request goes to it: the
@@ -3085,7 +3118,7 @@ class Kortex:
             def send():
                 # A model whose provider has no key: said now, and the request not sent
                 # (opencode took it and said why only on its event stream).
-                reason = self.agent.not_ready() if hasattr(self.agent, "not_ready") else None
+                reason = until_free(self.agent.not_ready) if hasattr(self.agent, "not_ready") else None
                 if reason:
                     raise NotReady(reason)
                 if kind == "ask" or not self.session:

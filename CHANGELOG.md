@@ -54,9 +54,12 @@ The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in pat
   and the first answer was never shown.
 - A server kortex started that runs but does not answer in time (busy right after an
   install, or on a loaded machine) reads "The agent is busy, your request waits" over
-  the rows kortex had, and is asked again for up to a minute; it read "The agent is
-  not reachable" and the request's rows were gone. A refused connection or a server
-  that exited still reads as not reachable at once.
+  the rows kortex had, and is asked again for up to two and a half minutes; it read
+  "The agent is not reachable" and the request's rows were gone. A request sent while
+  it is busy is held and sent again only if it did not arrive: on its first request
+  after an install opencode fetches its plugin package and answers nothing for about a
+  minute, and a follow-up then was lost (the end-to-end test failed on it since 0.11.0).
+  A refused connection or a server that exited still reads as not reachable at once.
 - No "kortex is working on it" notification comes after one that asks, while kortex
   waits for your answer.
 - A connected service that did not start is named as people write it ("Nextcloud did

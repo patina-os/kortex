@@ -2979,7 +2979,35 @@ class TestRoundOf8December(unittest.TestCase):
             first["info"]["time"]["completed"] = completed
             self.assertEqual(kortex.view(state)[0][1], "It compresses memory.")
 
-    def test_a_busy_agent_is_asked_again_for_a_minute(self):
+    def test_a_request_sent_to_a_busy_agent_is_sent_again_only_if_lost(self):
+        # opencode answers nothing for a minute while it fetches its plugin package, on
+        # its first request after an install: the follow-up sent then was lost
+        agent = kortex.Opencode.__new__(kortex.Opencode)
+        calls, stored = [], []
+
+        def request(method, path, body=None, **_kw):
+            calls.append((method, path))
+            if len(calls) <= 2:
+                raise kortex.Busy("opencode is busy: it did not answer within 10 s")
+            if method == "GET":
+                return stored
+            stored.append({"info": {"role": "user", "time": {"created": time.time() * 1000}},
+                           "parts": [{"type": "text", "text": body["parts"][0]["text"]}]})
+        agent.request = request
+        with mock.patch.object(kortex.time, "sleep"):
+            agent.ask("ses_1", "and now?")
+        self.assertEqual([c[0] for c in calls], ["POST", "GET", "GET", "POST"])
+        self.assertEqual(len(stored), 1)
+        # one that arrived while the server was busy is not sent twice
+        calls.clear()
+        stored[:] = [{"info": {"role": "user", "time": {"created": time.time() * 1000}},
+                      "parts": [{"type": "text", "text": "again?"}]}]
+        calls.append(("x", "x"))  # the POST that timed out is the next call
+        with mock.patch.object(kortex.time, "sleep"):
+            agent.ask("ses_1", "again?")
+        self.assertEqual([c[0] for c in calls[1:]], ["POST", "GET"])
+
+    def test_a_busy_agent_is_asked_again_for_a_while(self):
         # "The agent is not reachable" while opencode ran at full load and answered later
         k, oc, _desk, clock = new()
         k.run("ask" + SEP + "x", "")
@@ -2993,7 +3021,7 @@ class TestRoundOf8December(unittest.TestCase):
         self.assertEqual(k.match("kortex ›")[0][1], "The agent is busy")
         oc.fail = None
         k.tick()
-        self.assertEqual(k.match("kortex ›")[0][1], "Working · 1 min 0 s")
+        self.assertEqual(k.match("kortex ›")[0][1], "Working · 2 min 30 s")
         oc.fail = "opencode is not running"  # a refused connection is said at once
         k.tick()
         self.assertEqual(k.match("kortex ›")[0][1], "The agent is not reachable")
