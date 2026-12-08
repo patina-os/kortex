@@ -41,6 +41,15 @@ The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in pat
   request names the provider and says to wait a minute or pick another model.
 - The palette keeps its rows while the provider is retried: they went from four to two
   and back on every try.
+- A question the agent asks in a conversation you left for another is told in a
+  notification with its answers as buttons, and has the "Another request waits for
+  your answer" row; it was told nowhere. Left unanswered for a quarter of an hour, it
+  no longer keeps kortex and the agent's server from stopping, which they never did.
+- A request made before the one before it reached the agent (two quick requests, or
+  one while "The agent starts first" showed) is followed in its conversation and its
+  answer told; it was no longer followed.
+- No "kortex is working on it" notification comes after one that asks, while kortex
+  waits for your answer.
 - A connected service that did not start is named as people write it ("Nextcloud did
   not start"), and the rows say only `patina ai connect` and `patina ai login`, no
   longer "or in the agent's own settings".

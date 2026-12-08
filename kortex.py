@@ -2522,6 +2522,11 @@ class Kortex:
         # until the agent has replied; a notification says so then.
         self.earlier = {}
         self.earlier_asks = {}  # the steps that ask in those conversations: their session, by request id
+        self.earlier_questions = {}  # and the agent's questions there: (session, question) by (id, index)
+        # Since when a conversation waits for the user's answer, by session: a question
+        # left unanswered kept kortex and its server from stopping, for good
+        self.waits_since = {}
+        self.sends, self.last_new = 0, 0  # the requests made so far; the last that began a conversation
         self.rest = None  # the conversation whose request the user allowed the rest of
         self.ran = []  # what ran on that yes, without a row of its own, for the answer to say
         self.asks = {}  # the notification that asks, by the step's request id or the question's (id, index)
@@ -2794,7 +2799,7 @@ class Kortex:
         if self.parse(self.shown)[0] == "list":
             return repr((self.sessions, self.unreachable))
         return repr((self.session, self.current(), self.problem, self.waiting, self.unreachable, self.elapsed(),
-                     self.rest, len(self.ran), self.handover))
+                     self.rest, len(self.ran), self.handover, len(self.earlier_asks), len(self.earlier_questions)))
 
     def refresh(self, start=True):
         """Ask the agent for the conversation in the background; the tick shows what
@@ -2832,6 +2837,7 @@ class Kortex:
                 state["permissions"] = [p for p in state["permissions"] if p["id"] not in self.replied]
                 self.state = (session, state)
                 self.run_always(state)
+                self.note_waits(session, state)
                 if self.rest == session:
                     self.run_rest(state)
                 if (self.problem and self.problem_was not in ("Not sent", "No answer")
@@ -2884,6 +2890,7 @@ class Kortex:
     def reply(self, state, request, action):
         """Answer a step that asks, and take it from what is shown and told of."""
         self.replied.add(request)
+        self.waits_since.clear()  # an answer: things move again, and are waited for anew
         if state:  # answered: KRunner shows it again without it
             state["permissions"] = [p for p in state["permissions"] if p["id"] != request]
 
@@ -2917,15 +2924,20 @@ class Kortex:
         if action in REPLIES:
             self.reply(state, request, action)
 
-    def pick(self, request, index, label):
+    def pick(self, request, index, label, asked=None):
         """The user's answer to a question of the agent's: sent once every question of
-        its request has one; the notification that asked it goes."""
+        its request has one; the notification that asked it goes. `asked`: the question,
+        when it is of a conversation left (`earlier_questions`)."""
         state = self.current()
-        asked = [q for q in (state or {}).get("questions", []) if q["id"] == request]
+        if asked is None:
+            asked = [q for q in (state or {}).get("questions", []) if q["id"] == request]
+        self.earlier_questions.pop((request, index), None)
+        self.waits_since.clear()  # an answer: things move again, and are waited for anew
         if asked:
             picked = self.answers.setdefault(request, {})
             picked[index] = [label]
-            state["questions"] = self.unanswered(state["questions"])
+            if state:
+                state["questions"] = self.unanswered(state["questions"])
             if len(picked) >= asked[0]["of"]:  # every question of the request has its answer
                 answers = [picked[i] for i in sorted(picked)]
                 del self.answers[request]
@@ -2950,6 +2962,10 @@ class Kortex:
             self.rest, self.ran = None, []  # a yes for the rest was for the request before
             self.request, self.asked_at, self.told, self.followed = arg, self.now(), 0, False
             self.put_off, self.retrying_since = False, None
+            self.sends += 1
+            mine, at = self.sends, self.asked_at
+            if kind == "ask" or not self.session:
+                self.last_new = mine
             log(f"asking {self.agent.title}" + (" in the conversation" if kind == "continue" else ""))
 
             def send():
@@ -2962,8 +2978,16 @@ class Kortex:
                     self.session = self.agent.new_session(head(arg, 60))
                 self.agent.add_services()
                 self.agent.ask(self.session, arg)
+                return self.session
 
-            def sent(_result, error):
+            def sent(session, error):
+                if mine != self.sends:
+                    # Another request was made before this one reached the agent: once it
+                    # has a conversation that a later request left, it is followed there
+                    # (`earlier`), as one left after it was sent is; it was lost.
+                    if not error and session and self.last_new > mine:
+                        self.earlier[session] = (arg, at)
+                    return
                 self.waiting = ""
                 if not error:
                     # What is known of the conversation is from before this request: a
@@ -3143,10 +3167,12 @@ class Kortex:
         if action.startswith("option-"):  # an answer to the agent's question
             key = next((r for r, n in self.asks.items() if n == note and isinstance(r, tuple)), None)
             q = next((q for q in (self.current() or {}).get("questions", []) if (q["id"], q["index"]) == key), None)
+            left = self.earlier_questions.get(key) if q is None else None  # one of a conversation left
+            q = q or (left and left[1])
             i = int(action.removeprefix("option-")) if action.removeprefix("option-").isdigit() else -1
             if q and 0 <= i < len(q["options"]):
                 self.last_activity = self.now()
-                self.pick(q["id"], q["index"], q["options"][i])
+                self.pick(q["id"], q["index"], q["options"][i], [q] if left else None)
             return
         self.show(note)
 
@@ -3228,7 +3254,10 @@ class Kortex:
             self.notify(f"{NAME} waits for the provider", f"{retry_words(why, provider_of(state['messages']))}\n{self.request}\nIt tries again by "
                         "itself. Show opens the conversation, where Stop ends it.", max(self.told, 0), follows=True)
             return
-        if self.shown is None and not self.told and self.now() - self.asked_at >= TELL_AFTER:
+        if (self.shown is None and not self.told and self.now() - self.asked_at >= TELL_AFTER
+                and not state["permissions"] and not state.get("questions")):
+            # not while a step or a question waits: its own notification asks, and
+            # "working on it" after it read as if the agent went on
             log("KRunner closed while the agent works; a notification follows the request")
             self.told = -1  # asked for; its id comes with the notification server's answer
             self.notify(f"{NAME} is working on it", f"{self.request}\nA notification follows when it answers.",
@@ -3239,11 +3268,14 @@ class Kortex:
         notification when one asks first and when the agent has replied, whose Show
         opens that conversation. One whose server stopped is dropped: nothing comes."""
         for session, (request, _at) in list(self.earlier.items()):
+            if self.waits_long(session):
+                continue  # left unanswered for a quarter of an hour: kortex may stop
             def fetch(session=session):
                 if not self.agent.url or self.agent.stopped():
                     return None
                 return {"messages": self.agent.messages(session), "status": self.agent.status(session),
-                        "permissions": self.agent.permissions(session)}
+                        "permissions": self.agent.permissions(session),
+                        "questions": self.unanswered(self.agent.questions(session))}
 
             def fetched(state, error, session=session, request=request):
                 if error:
@@ -3255,6 +3287,17 @@ class Kortex:
                 self.run_always(state)
                 waiting = [p for p in state["permissions"] if p["id"] not in self.replied]
                 self.forget_earlier_asks(session)
+                self.note_waits(session, state)
+                for q in state["questions"]:
+                    # a question of the agent's there: told, with its answers as buttons, and
+                    # a row in the palette, as a step that asks is (the test round of 8 December)
+                    key = (q["id"], q["index"])
+                    self.earlier_questions[key] = (session, q)
+                    if key not in self.notified:
+                        self.notified.add(key)
+                        self.notify(f"{NAME} asks you", markup(head(request, 60)) + "<br>" + markup(
+                            q["question"] + "".join(f"\n• {o}" for o in q["options"])), session=session, styled=True,
+                            asks=key, actions=[(f"option-{i}", o) for i, o in enumerate(q["options"][:3])])
                 for p in waiting:
                     self.earlier_asks[p["id"]] = session
                     if p["id"] not in self.notified:
@@ -3268,6 +3311,7 @@ class Kortex:
                         and (reply_of(state["messages"])[2] or state["status"][0] == "idle")):
                     self.earlier.pop(session, None)
                     self.forget_earlier_asks(session)
+                    self.waits_since.pop(session, None)
                     summary, body = ending(state["messages"])
                     log(f"{summary} in an earlier conversation")
                     self.notify(summary, markup(head(request, 60)) + "<br>" + rich(body), session=session, styled=True)
@@ -3275,16 +3319,32 @@ class Kortex:
             self.work(fetch, fetched, "earlier" + SEP + session)
 
     def forget_earlier_asks(self, session):
-        """The steps of a conversation left that asked are no longer waited for there."""
+        """The steps and questions of a conversation left that asked are no longer waited
+        for there."""
         for request in [r for r, s in self.earlier_asks.items() if s == session]:
             del self.earlier_asks[request]
+        for key in [k for k, (s, _q) in self.earlier_questions.items() if s == session]:
+            del self.earlier_questions[key]
+
+    def note_waits(self, session, state):
+        """Keep since when a conversation waits for the user's answer."""
+        if state.get("permissions") or state.get("questions"):
+            self.waits_since.setdefault(session, self.now())
+        else:
+            self.waits_since.pop(session, None)
+
+    def waits_long(self, session):
+        """True when a conversation has waited for the user's answer for kortex's idle time:
+        it no longer keeps kortex and the agent's server from stopping."""
+        since = self.waits_since.get(session)
+        return since is not None and self.now() - since >= IDLE_EXIT
 
     def earlier_waiting(self):
         """The rows of requests in conversations left that wait for a yes: Enter switches
         to the conversation, where the step's rows answer it. A request waiting there
         was seen nowhere in the palette (the test round of 30 November 2026)."""
         rows, seen = [], set()
-        for session in self.earlier_asks.values():
+        for session in [*self.earlier_asks.values(), *(s for s, _q in self.earlier_questions.values())]:
             if session in seen or session not in self.earlier:
                 continue
             seen.add(session)
@@ -3301,8 +3361,9 @@ class Kortex:
         next look at the conversation fetches it."""
         self.follow_earlier()
         state = self.current() or {}
-        if (self.shown is not None or self.asked_at is not None or self.waiting or not state
-                or state["status"][0] != "idle" or state.get("permissions") or state.get("questions")):
+        if ((self.shown is not None or self.asked_at is not None or self.waiting or not state
+                or state["status"][0] != "idle" or state.get("permissions") or state.get("questions"))
+                and not (self.shown is None and self.waits_long(self.session))):
             self.refresh(start=False)
         for p in (self.current() or {}).get("permissions", []):
             if p["id"] not in self.logged:
@@ -3348,16 +3409,20 @@ class Kortex:
         agent, no panel open on it and nothing of the agent's at work, which its server
         is asked for: a task given in the panel was stopped mid-step after a quarter of
         an hour without a palette."""
-        if self.now() - self.last_activity < IDLE_EXIT or self.jobs or self.earlier:
+        if self.now() - self.last_activity < IDLE_EXIT or self.jobs:
+            return False
+        # a conversation that waits for an answer the user has not given in that time
+        # keeps nothing running: the agent's server says it is busy all the while
+        if any(not self.waits_long(session) for session in self.earlier):
             return False
         if self.panel_of and self.desktop.alive(self.panel_of[0]):
             return False
         state = self.current()
-        if not (self.down or not state or state["status"][0] == "idle"):
+        if not (self.down or not state or state["status"][0] == "idle" or self.waits_long(self.session)):
             return False
         if self.quiet_at is None or self.now() - self.quiet_at > 5:
             def heard(busy, _error):  # a server that does not answer is quiet
-                if busy:
+                if busy and not any(self.waits_long(session) for session in self.waits_since):
                     self.last_activity, self.quiet_at = self.now(), None
                 else:
                     self.quiet_at = self.now()

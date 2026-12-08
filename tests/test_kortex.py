@@ -98,7 +98,7 @@ class FakeOpencode:
 
     def questions(self, session):
         self.check()
-        return [dict(q) for q in self.asking]
+        return [dict(q) for q in self.asking if q.get("sessionID", session) == session]
 
     def answer(self, request_id, answers):
         self.answered.append((request_id, answers))
@@ -2893,3 +2893,61 @@ class TestRoundOf8December(unittest.TestCase):
         self.assertEqual(kortex.service_title("github"), "GitHub")
         self.assertEqual(kortex.service_title("tracker"), "Tracker")
         self.assertNotIn("own settings", kortex.SERVICE_DOWN + kortex.LOGIN)
+
+    def test_a_question_in_a_conversation_left_is_told_and_does_not_keep_kortex_up(self):
+        k, oc, desk, clock = new()
+        histories = {"ses_1": [user("pick one my browser please")], "ses_2": [user("what is 3+3?")]}
+        states = {"ses_1": ("busy", ""), "ses_2": ("busy", "")}
+        oc.messages, oc.status = histories.get, states.get
+        k.run("ask" + SEP + "pick one my browser please", "", menu=True)
+        oc.asking = [{"id": "que_1", "index": 0, "of": 1, "question": "Which browser?", "options": ["Firefox", "Chromium"],
+                      "sessionID": "ses_1"}]
+        k.run("ask" + SEP + "what is 3+3?", "", menu=True)
+        self.assertEqual(list(k.earlier), ["ses_1"])
+        k.tick()
+        self.assertEqual(desk.notes[-1][:2], ("kortex asks you", ("pick one my browser please<br>Which browser?<br>"
+                                                                  "• Firefox<br>• Chromium")))
+        self.assertEqual(desk.buttons[-1], [("option-0", "Firefox"), ("option-1", "Chromium")])
+        row = next(m for m in k.match("kortex ›") if m[0] == "session" + SEP + "ses_1")
+        self.assertEqual(row[1], "Another request waits for your answer: pick one my browser please")
+        # left unanswered for kortex's idle time, it keeps neither kortex nor the agent up
+        histories["ses_2"].append(assistant(text("6")))
+        states["ses_2"] = ("idle", "")
+        k.teardown()
+        k.tick()
+        clock.t += kortex.IDLE_EXIT + 1
+        k.tick()
+        self.assertTrue(k.idle())
+        k.waits_since["ses_1"] = clock.t  # a question asked just now still holds kortex
+        self.assertFalse(k.idle())
+        k.waits_since["ses_1"] = clock.t - kortex.IDLE_EXIT
+        # answered from its notification, it is sent as the current conversation's is
+        note = next(i + 1 for i, n in enumerate(desk.notes) if n[0] == "kortex asks you")
+        k.act(note, "option-1")
+        self.assertEqual(oc.answered, [("que_1", [["Chromium"]])])
+        self.assertEqual(k.session, "ses_2")
+        self.assertEqual(k.earlier_questions, {})
+
+    def test_two_requests_before_the_first_reached_the_agent_are_both_followed(self):
+        k, oc, desk, _clock, later = held()
+        histories = {"ses_1": [user("first")], "ses_2": [user("second")]}
+        states = {"ses_1": ("busy", ""), "ses_2": ("busy", "")}
+        oc.messages, oc.status = histories.get, states.get
+        k.run("ask" + SEP + "first", "", menu=True)
+        k.run("ask" + SEP + "second", "", menu=True)  # "The agent starts first" still shows
+        later.run()
+        self.assertEqual((k.session, k.request, list(k.earlier)), ("ses_2", "second", ["ses_1"]))
+        histories["ses_1"].append(assistant(text("The first answer.")))
+        states["ses_1"] = ("idle", "")
+        k.tick()
+        later.run()
+        self.assertEqual(desk.notes[-1][:2], ("kortex answered", "first<br>The first answer."))
+
+    def test_no_working_notification_while_a_step_asks(self):
+        k, oc, desk, clock = new()
+        k.run("ask" + SEP + "comment on PLA-102", "", menu=True)
+        oc.history, oc.state, oc.pending = [user("comment on PLA-102")], ("busy", ""), [PERMISSION]
+        clock.t += kortex.TELL_AFTER + 1
+        k.tick()
+        k.tick()
+        self.assertEqual([n[0] for n in desk.notes], ["kortex asks first · Runs a command"])
