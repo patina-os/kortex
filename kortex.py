@@ -1470,11 +1470,18 @@ STOPPED = "You stopped it here. Say what to do instead."
 # passes the provider's or the network's words on): the palette names the provider and
 # where to check it, the words go under that.
 UNREACHABLE = re.compile(r"cannot connect|connection|econn\w+|enotfound|etimedout|getaddrinfo|fetch failed|tunnel"
-                         r"|bad gateway|unauthori[sz]ed|api key|\b40[13]\b|forbidden|certificate", re.IGNORECASE)
+                         r"|bad gateway|certificate", re.IGNORECASE)
+# A key the provider refuses: "Invalid or inactive API token" (HTTP 401, invalid_api_key)
+# read as a bare error, with no provider and no login (the test round of 8 December 2026)
+REFUSED = re.compile(r"unauthori[sz]ed|forbidden|authenticat|invalid_api_key|x-api-key|api[ _-]?key|\b40[13]\b"
+                     r"|\b(?:invalid|inactive|expired|revoked|missing|bad|wrong|incorrect)\b[\w\s-]{0,20}\b(?:token|key)\b",
+                     re.IGNORECASE)
+# A provider's limit: said with the provider and what to do, not as bare words
+RATE = re.compile(r"rate.?limit|too many requests|\b429\b", re.IGNORECASE)
 # A model the provider does not have ("Model not found: Qwen 9.9 99B")
 NO_MODEL = re.compile(r"model.{0,80}(not found|does not exist|not available|not supported|unknown)"
                       r"|(unknown|no such|invalid) model", re.IGNORECASE)
-LOGIN = "patina ai login, or in the agent's own settings"
+LOGIN = "patina ai login"
 
 
 def provider_name(provider):
@@ -1493,21 +1500,37 @@ def error_words(error):
     return found.group(2) if found else error
 
 
+def provider_label(name):
+    """A provider's name for a sentence that says "Your AI provider" already: the host
+    of "Your own · api.example.eu", which read "Your AI provider (Your own · …)"."""
+    return name.rsplit(" · ", 1)[-1] if name else ""
+
+
+def provider_who(provider=""):
+    label = provider_label(provider)
+    return f"Your AI provider ({label})" if label else "Your AI provider"
+
+
 def why_stopped(messages, error):
     """The error that stopped the agent, in words for the palette and the notification:
-    for a provider it cannot reach or that refuses its key, which provider and where to
-    check it, with the error under it; a raw "Cannot connect to API: ECONNREFUSED" after a
-    minute of retries said neither. For a model the provider lacks, where to pick another."""
+    for a provider it cannot reach, which provider and where to check it, with the error
+    under it; a raw "Cannot connect to API: ECONNREFUSED" after a minute of retries said
+    neither. For a key it refuses, which provider and to check the key (`needs_login`
+    then offers the login); for its limit, whose and what to do. For a model the provider
+    lacks, where to pick another."""
     if error == "Aborted":
         return STOPPED
     words = error_words(error)
     if NO_MODEL.search(words):
         return f"{words}\nPick another model with {LOGIN}."
+    who = provider_who(provider_of(messages))
+    if REFUSED.search(error):
+        return f"{who} refused its key. Check it with {LOGIN}.\n{words}"
+    if RATE.search(error):
+        return f"{who}: {words}\nWait a minute and ask again, or pick another model with {LOGIN}."
     if not UNREACHABLE.search(error):
         return words
-    provider = next((m["info"].get("providerID") for m in reversed(messages)
-                     if m["info"].get("role") == "assistant" and m["info"].get("providerID")), "")
-    name = provider_name(provider) if provider else ""
+    name = provider_label(provider_of(messages))
     return (f"The agent could not reach its provider{f' ({name})' if name else ''}. Check its address and "
             f"key with {LOGIN}.\n{words}")
 
@@ -1526,11 +1549,26 @@ def retry_words(retry, provider=""):
     ("Rate limit exceeded: 100/minute" during a Nextcloud request). One it cannot reach
     says so, and where to check it, at once; the provider's words, a line of 125
     characters the row cut, are the log's."""
-    who = f"Your AI provider ({provider})" if provider else "Your AI provider"
+    who = provider_who(provider)
     if not UNREACHABLE.search(retry):
         return f"{who}: {retry}"
     tail = re.search(r" · ((?:next )?try [\d:]+)$", retry)
     return f"Can't reach {who[0].lower()}{who[1:]}" + (f" · {tail.group(1)}" if tail else "") + " · patina ai login checks it"
+
+
+def retry_short(retry, provider=""):
+    """Why the agent tries its provider again, in the few words the status row has room
+    for: "rate limit at api.example.eu", not the provider's words, which KRunner cut in
+    the middle ("Yo…limit exceeded"); they are the row under it (`retry_words`)."""
+    where = provider_label(provider) or "the provider"
+    tail = re.search(r" · ((?:next )?try [\d:]+)$", retry)
+    if UNREACHABLE.search(retry):
+        short = f"can't reach {where}"
+    elif RATE.search(retry):
+        short = f"rate limit at {where}"
+    else:
+        return head(retry)
+    return short + (f" · {tail.group(1)}" if tail else "")
 
 
 # A model may end its turn after it thought, without a word or a step (Qwen 3.6 did it
@@ -1551,8 +1589,9 @@ LOGIN_ROW = ("Log in to the agent's provider", "Enter opens the login in a termi
 
 
 def needs_login(text):
-    """True for an error that says the provider has no key (NO_KEY)."""
-    return "has no key yet, so the agent cannot answer" in text
+    """True for an error that says the provider has no key (NO_KEY), or refused it."""
+    return "has no key yet, so the agent cannot answer" in text or ") refused its key. Check it with" in text \
+        or text.startswith("Your AI provider refused its key")
 # A reply whose message never completed although the agent is idle: its server stopped
 # (or was killed) mid-answer and a new one read the conversation; the text it has is cut
 # off, and showed as a finished answer.
@@ -1695,7 +1734,15 @@ def reply_of(messages):
         info = message["info"]
         if info.get("role") == "assistant" and info.get("error"):
             data = info["error"].get("data") or {}
-            error = data.get("message") or info["error"].get("name", "error")
+            error = str(data.get("message") or info["error"].get("name", "error"))
+            # the provider's status and code, which say a refused key where its words may not
+            told = [f"HTTP {data['statusCode']}"] if isinstance(data.get("statusCode"), int) else []
+            code = data.get("code") or (re.search(r'"code"\s*:\s*"([\w.-]+)"', str(data.get("responseBody") or ""))
+                                        or [None, None])[1]
+            told += [str(code)] if code else []
+            told = [t for t in told if t not in error]
+            if told:
+                error += f" ({', '.join(told)})"
     return said, steps, error
 
 
@@ -2241,7 +2288,8 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
     for name, why in sorted((state.get("failed") or {}).items()):
         # a service that did not start: the agent answers without it
         matches.append(match("info" + SEP + "service" + SEP + name, SERVICE_DOWN.format(
-            name=name, why=f": {why}" if why else ""), "dialog-warning", 0.72, "A connected service", (), True))
+            title=service_title(name), name=name, why=f": {why}" if why else ""), "dialog-warning", 0.72,
+            "A connected service", (), True))
     status, retry = state["status"]
     cutting = cut_off(state["messages"])
     if cutting and not cut and status == "idle":
@@ -2260,7 +2308,7 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
         took = f"{len(steps)} step{'s' if len(steps) > 1 else ''} so far" if steps else ""
         if status == "retry":
             line = "Retrying" + (f" · {seconds(elapsed)}" if elapsed is not None else "")
-            line += f" · {retry_words(retry, provider_of(state['messages']))}" if retry else ""
+            line += f" · {retry_short(retry, provider_of(state['messages']))}" if retry else ""
         else:
             thinking, words = latest_of(state["messages"])
             line = ("Thinking" if thinking else "Working") + (f" · {seconds(elapsed)}" if elapsed is not None else "")
@@ -2269,12 +2317,17 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
             if words:
                 line += " · " + words
         matches.append(match("answer", line, ICON, 0.7, agent, actions))
-        if status != "retry" or said or steps:  # a provider not reached: no rows that say nothing came
+        # the same rows while the provider is retried, so the palette holds still: the
+        # provider's words are the row of the agent's then
+        if status == "retry" and retry:
+            matches.append(match("info" + SEP + "said", retry_words(retry, provider_of(state["messages"])),
+                                 "dialog-messages", 0.69, "Your AI provider's words"))
+        else:
             latest = last_sentence(said[-1]) if said else ""
             matches.append(match("info" + SEP + "said", latest or "Nothing said yet", "dialog-messages", 0.69,
                                  "The agent's words"))
-            matches.append(match("info" + SEP + "done", done_so_far(state["messages"]), "view-list-details", 0.68,
-                                 "Its steps, each in a word"))
+        matches.append(match("info" + SEP + "done", done_so_far(state["messages"]), "view-list-details", 0.68,
+                             "Its steps, each in a word"))
         if rest:
             n = len(ran)
             matches.append(match("ask-again", f"{ALLOW_REST}: on" + (f" · {n} step{'s' if n > 1 else ''} ran on it"
@@ -2335,8 +2388,15 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
 # A connected service whose server did not start (the test round of 30 November 2026:
 # Nextcloud's, "Connection closed", and the agent's answer advised a client patina does
 # not install)
-SERVICE_DOWN = ("{name} did not start, so the agent cannot use it{why}\nCheck your network, then connect it again "
-                "with patina ai connect {name}, or in the agent's own settings.")
+SERVICE_DOWN = ("{title} did not start, so the agent cannot use it{why}\nCheck your network, then connect it again "
+                "with patina ai connect {name}.")
+# The names of patina's presets (defaults/services.yaml there), as the welcome says them
+SERVICE_TITLES = {"nextcloud": "Nextcloud", "github": "GitHub", "linear": "Linear", "notion": "Notion"}
+
+
+def service_title(name):
+    """A connected service's name as people write it: "Nextcloud" for `nextcloud`."""
+    return SERVICE_TITLES.get(name.lower(), name[:1].upper() + name[1:])
 
 
 def asked_last(messages):

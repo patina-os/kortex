@@ -55,15 +55,19 @@ window holds still instead of growing and shrinking with each word. It shows:
   on that row, ends what the agent does (opencode), and what it wrote until then stays
   under "You stopped it here". While a row asks, it says "Waiting for your answer" and
   holds still, so that the rows can be clicked. While the agent tries a provider it
-  cannot reach, it says so at once: "Retrying · 7 s · Can't reach your AI provider · try 2";
-  a limit names whose it is: "Your AI provider (Mistral): Rate limit exceeded", not the
-  limit of a service the request is about.
+  cannot reach, it says so at once, in a few words: "Retrying · 7 s · can't reach
+  api.example.eu · try 2", or "rate limit at Mistral"; the provider's own words are the
+  row under it, "Your AI provider (Mistral): Rate limit exceeded", not the limit of a
+  service the request is about. The rows stay the same between two tries. A limit that
+  stops the request says whose it is and to wait a minute or pick another model; a key
+  the provider refuses says which provider, "Check it with patina ai login", and has the
+  login row under it, as a missing key has.
 - **Its last words**: the last whole sentence it wrote, on a row of its own.
 - **Its steps so far, each in a word**: "Done so far: nmcli · read a file · nextcloud:
   webdav list directory (failed)", a command's first word or the tool in words, a step
   that failed marked so; a step still running is not among them. The commands
   themselves are the panel's.
-- **A connected service that did not start**, with its error and what to do: "nextcloud
+- **A connected service that did not start**, with its error and what to do: "Nextcloud
   did not start, so the agent cannot use it", then check the network and connect it
   again (`patina ai connect nextcloud`). The agent answers without it meanwhile.
 - **A request of another conversation that waits for your answer**: "Another request

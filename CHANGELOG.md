@@ -28,6 +28,23 @@ The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in pat
   ~/.config/patina"), and one in or above a place of keys reads "Shows passwords and
   keys": one Allow on "searching files: secret" sent a service's token to the model.
 
+### Fixed
+
+- A key the provider refuses ("Invalid or inactive API token", HTTP 401 or 403) names
+  the provider, says "Check it with patina ai login" and has the login row under it,
+  as a missing key has; it read as the provider's bare words. opencode's status and
+  code for the error are kept beside them.
+- While the provider is retried, the status row is short and keeps the provider's
+  host ("Retrying · 1 min 34 s · rate limit at api.example.eu"), with the provider's
+  words in the row under it; KRunner cut the long line in the middle, provider and
+  all, and it read "Your AI provider (Your own · …)". A rate limit that stops the
+  request names the provider and says to wait a minute or pick another model.
+- The palette keeps its rows while the provider is retried: they went from four to two
+  and back on every try.
+- A connected service that did not start is named as people write it ("Nextcloud did
+  not start"), and the rows say only `patina ai connect` and `patina ai login`, no
+  longer "or in the agent's own settings".
+
 ### Changed
 
 - A program downloaded and run at once (`curl … | sudo sh`, `sh -c "$(wget …)"`) reads

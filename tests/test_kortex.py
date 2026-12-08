@@ -714,14 +714,16 @@ class View(unittest.TestCase):
     def test_retrying(self):
         state = dict(busy(text("x")), status=("retry", "rate limited"))
         # the seconds go on; whose limit it is: during a request to a service, a limit read as its
-        self.assertEqual(kortex.view(state, 5)[0][1], "Retrying · 5 s · Your AI provider: rate limited")
+        self.assertEqual(kortex.view(state, 5)[0][1], "Retrying · 5 s · rate limit at the provider")
+        self.assertEqual(kortex.view(state, 5)[1][1], "Your AI provider: rate limited")  # its words under it
         reply = assistant(text("x"))
         reply["info"]["providerID"] = "custom"
         state["messages"][1] = reply
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OPENCODE_CONFIG": home + "/oc.json"}):
             Path(home, "oc.json").write_text('{"provider": {"custom": {"name": "Your own · api.example.eu"}}}')
-            self.assertEqual(kortex.view(state, 5)[0][1],
-                             "Retrying · 5 s · Your AI provider (Your own · api.example.eu): rate limited")
+            rows = kortex.view(state, 5)
+            self.assertEqual(rows[0][1], "Retrying · 5 s · rate limit at api.example.eu")
+            self.assertEqual(rows[1][1], "Your AI provider (api.example.eu): rate limited")
 
     def test_a_provider_that_cannot_be_reached_is_named(self):
         # A minute of "working", then a raw transport error with no hint what to do; it
@@ -733,23 +735,23 @@ class View(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OPENCODE_CONFIG": home + "/oc.json"}):
             [row] = kortex.view(state)
             self.assertEqual(row[1].split("<br>"), [
-                ("The agent could not reach its provider (custom). Check its address and key with patina ai login, or "
-                 "in the agent's own settings."), "Cannot connect to API: connect ECONNREFUSED 127.0.0.1:9"])
+                ("The agent could not reach its provider (custom). Check its address and key with patina ai login."), "Cannot connect to API: connect ECONNREFUSED 127.0.0.1:9"])
             Path(home, "oc.json").write_text('{"provider": {"custom": {"name": "Your own · api.example.eu"}}}')
-            self.assertIn("its provider (Your own · api.example.eu).", kortex.view(state)[0][1])
+            self.assertIn("its provider (api.example.eu).", kortex.view(state)[0][1])
         self.assertEqual(kortex.why_stopped([], "Proxy refused to open a tunnel: 502 Bad Gateway").split("\n")[0],
-                         "The agent could not reach its provider. Check its address and key with patina ai login, "
-                         "or in the agent's own settings.")
+                         "The agent could not reach its provider. Check its address and key with patina ai login.")
         self.assertEqual(kortex.why_stopped([], "The model ran out of context"), "The model ran out of context")
         self.assertEqual(kortex.retry_message({"type": "retry", "attempt": 3, "message": "ECONNREFUSED"}),
                          "ECONNREFUSED · try 3")
         # while it retries: what that means at once, not the provider's line of 125 characters,
-        # and no rows that say nothing came
+        # and the same rows as while it works, so the palette holds still
         said = "Cannot connect to API: ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
         retrying = dict(busy(), status=("retry", said + " · try 2"))
         rows = kortex.view(retrying, 7)
-        self.assertEqual(rows[0][1], "Retrying · 7 s · Can't reach your AI provider · try 2 · patina ai login checks it")
-        self.assertEqual(kinds(rows), ["answer", "steps"])
+        self.assertEqual(rows[0][1], "Retrying · 7 s · can't reach the provider · try 2")
+        self.assertEqual(rows[1][1], "Can't reach your AI provider · try 2 · patina ai login checks it")
+        self.assertEqual(kinds(rows), ["answer", "info", "info", "steps"])
+        self.assertEqual(kinds(kortex.view(busy(), 9)), kinds(rows))  # between two tries
         # a closed palette is told after a while of retries, not only of a limit that lasts
         k, oc, desk, clock = new()
         k.run("ask" + SEP + "x", "", menu=True)
@@ -771,7 +773,7 @@ class View(unittest.TestCase):
         # A model the provider lacks showed as a Python dict.
         said = "{'error': {'message': 'Model not found: Qwen 9.9 99B', 'type': 'invalid_request_error'}}"
         self.assertEqual(kortex.why_stopped([], said).split("\n"), [
-            "Model not found: Qwen 9.9 99B", "Pick another model with patina ai login, or in the agent's own settings."])
+            "Model not found: Qwen 9.9 99B", "Pick another model with patina ai login."])
         self.assertEqual(kortex.why_stopped([], '{"error": {"message": "Quota used up", "code": 7}}'), "Quota used up")
         # One the agent's settings do not list: opencode stores the request and goes idle,
         # without a reply or an error; the palette showed nothing for 200 s.
@@ -941,10 +943,10 @@ class View(unittest.TestCase):
         self.assertEqual(kortex.view(state)[0][1], "The whole essay.")
 
     def test_the_agent_stopped(self):
-        state = busy(tool("bash", command="ls"), error={"name": "APIError", "data": {"message": "rate limited"}})
+        state = busy(tool("bash", command="ls"), error={"name": "APIError", "data": {"message": "overloaded"}})
         state["status"] = ("idle", "")
         matches = kortex.view(state)
-        self.assertEqual([(m[0], m[1]) for m in matches], [("answer", "rate limited")])
+        self.assertEqual([(m[0], m[1]) for m in matches], [("answer", "overloaded")])
 
     def test_long_answer_keeps_the_start(self):
         # It kept the end: a list of seven tickets began at the sixth.
@@ -1608,9 +1610,9 @@ class Runner(unittest.TestCase):
     def test_a_stopped_agent_is_told_of(self):
         k, oc, desk, _clock = new()
         k.run("ask" + SEP + "x", "", menu=True)  # KRunner never opened
-        oc.history = [user("x"), assistant(error={"name": "APIError", "data": {"message": "rate limited"}})]
+        oc.history = [user("x"), assistant(error={"name": "APIError", "data": {"message": "overloaded"}})]
         k.tick()
-        self.assertEqual(desk.notes, [("kortex stopped", "rate limited", 0, False)])
+        self.assertEqual(desk.notes, [("kortex stopped", "overloaded", 0, False)])
 
     def test_a_question_of_the_agent_is_answered_in_the_palette(self):
         k, oc, desk, _clock = new()
@@ -2732,9 +2734,9 @@ class TestRoundOf30November(unittest.TestCase):
                      failed={"nextcloud": "MCP error -32000: Connection closed"})
         rows = kortex.view(state)
         self.assertEqual(kinds(rows), ["info", "answer"])
-        self.assertEqual(rows[0][1], "nextcloud did not start, so the agent cannot use it: MCP error -32000: "
+        self.assertEqual(rows[0][1], "Nextcloud did not start, so the agent cannot use it: MCP error -32000: "
                                      "Connection closed<br>Check your network, then connect it again with patina ai "
-                                     "connect nextcloud, or in the agent's own settings.")
+                                     "connect nextcloud.")
         k, oc, _desk, _clock = new()
         oc.failed_services = lambda: {"nextcloud": ""}
         k.run("ask" + SEP + "what files are in my Nextcloud?", "")
@@ -2863,3 +2865,31 @@ class TestRoundOf8December(unittest.TestCase):
                 ("echo $(sudo rm -rf /opt/x)", "Deletes · Runs a command that can do more than it says · as root"),
                 ('(crontab -l; echo "0 * * * * rm -rf ~/.cache/*") | crontab -', "Deletes · Changes a service")):
             self.assertEqual(kortex.risk(step("p", command)), (said, True), command)
+
+    def test_a_refused_key_names_the_provider_and_offers_the_login(self):
+        # "Invalid or inactive API token / The agent stopped": no provider, no login row
+        error = {"name": "APIError", "data": {"message": "Invalid or inactive API token", "statusCode": 401,
+                                              "responseBody": '{"error": {"code": "invalid_api_key"}}'}}
+        reply = assistant(error=error)
+        reply["info"]["providerID"] = "custom"
+        state = {"messages": [user("x"), reply], "status": ("idle", ""), "permissions": []}
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"OPENCODE_CONFIG": home + "/oc.json"}):
+            Path(home, "oc.json").write_text('{"provider": {"custom": {"name": "Your own · api.example.eu"}}}')
+            rows = kortex.view(state)
+        self.assertEqual(rows[0][1].split("<br>"), [
+            "Your AI provider (api.example.eu) refused its key. Check it with patina ai login.",
+            "Invalid or inactive API token (HTTP 401, invalid_api_key)"])
+        self.assertEqual(rows[1][:2], ("login", kortex.LOGIN_ROW[0]))
+        for words in ("Authentication failed", "invalid x-api-key", "Incorrect API key provided", "HTTP 403"):
+            self.assertTrue(kortex.needs_login(kortex.why_stopped([], words)), words)
+        self.assertFalse(kortex.needs_login(kortex.why_stopped([], "maximum context is 8192 tokens")))
+
+    def test_a_rate_limit_at_the_end_says_whose_and_what_to_do(self):
+        said = kortex.why_stopped([], "Rate limit reached for requests")
+        self.assertEqual(said.split("\n"), ["Your AI provider: Rate limit reached for requests",
+                                            "Wait a minute and ask again, or pick another model with patina ai login."])
+
+    def test_a_service_is_named_as_people_write_it(self):
+        self.assertEqual(kortex.service_title("github"), "GitHub")
+        self.assertEqual(kortex.service_title("tracker"), "Tracker")
+        self.assertNotIn("own settings", kortex.SERVICE_DOWN + kortex.LOGIN)
