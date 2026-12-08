@@ -185,6 +185,39 @@ LOOKS = frozenset({w for w in LOOK_ONLY if " " not in w} | {"du", "wc", "cat", "
 PS_VALUED = frozenset({"-o", "-O", "-u", "-U", "-g", "-G", "-p", "-q", "-C", "-t", "-s", "--format", "--pid",
                        "--ppid", "--user", "--group", "--sort", "--cols", "--columns", "--rows", "--lines",
                        "--width", "--sid", "--tty"})
+# Programs that print what is in a file they are given (or search it, grep's family)
+READERS = frozenset({"cat", "head", "tail", "less", "more", "tac", "nl", "strings", "xxd", "od", "hexdump", "base64",
+                     "base32", "sed", "awk", "gawk", "mawk", "sort", "uniq", "cut", "diff", "cmp", "jq", "yq", "bat",
+                     "batcat", "column", "fold", "fmt", "paste", "rev", "tr", "iconv", "zcat", "bzcat", "xzcat",
+                     "zless", "openssl", "grep", "egrep", "fgrep", "rg", "ag", "ack", "zgrep"})
+SEARCHERS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ack", "zgrep"})
+# What patina's read rules keep from the agent (defaults/apps.yaml there): private keys,
+# tokens, the keys of the agent and of patina's services, a process's environment; a
+# cat or a grep of them reached the model as "Only looks" (the test round of 8 December
+# 2026). A public key and ~/.ssh's config are not among them.
+SECRET_PATHS = re.compile(
+    r"(?:^|/)\.ssh/?$|(?:^|/)\.ssh/(?!(?:[^/]*\.pub|config|known_hosts(?:\.old)?|authorized_keys)$)"
+    r"|(?:^|/)\.gnupg(?:/|$)|/patina/(?:services|ai)(?:/|$)|\.(?:token|key|keyx|kdbx|pem|env)$"
+    r"|(?:^|/)(?:\.netrc|\.pgpass|\.git-credentials|\.pypirc|rclone\.conf|logins\.json|key4\.db|cookies\.sqlite)$"
+    r"|/opencode/auth\.json$|/\.hermes/\.env$|/\.aws/credentials$|/\.docker/config\.json$|/\.kube/config$"
+    r"|/\.config/gh/hosts\.yml$|/\.cargo/credentials|/\.config/gcloud/|/\.local/share/(?:keyrings|kwalletd)(?:/|$)"
+    r"|/kortex/password$|/proc/[^/\s]+/(?:environ|cmdline|mem)$")
+# Folders a search goes through into those: ~/.config/patina holds services/, ~/.config
+# holds gh's and gcloud's, and so on. A search there finds a token's line.
+SECRET_PARENTS = re.compile(r"(?:^|/)(?:\.config(?:/patina)?|\.local(?:/share(?:/opencode)?)?|\.hermes|\.aws"
+                            r"|\.docker|\.kube|\.cargo)/?$|^/proc(?:/[^/\s]+)?/?$")
+
+
+def secret_path(path, search=False):
+    """None, "secrets" for another program's environment (/proc/…/environ), or "keys"
+    for a file patina's read rules keep back (SECRET_PATHS), or with `search` a folder
+    a search goes through into them (SECRET_PARENTS)."""
+    path = re.sub(r"[\"']", "", str(path)).strip()
+    if not path or not (SECRET_PATHS.search(path) or search and SECRET_PARENTS.search(path)):
+        return None
+    return "secrets" if path.startswith("/proc/") else "keys"
+
+
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
 INTERPRETERS = frozenset({"python", "python3", "perl", "ruby", "node", "php", "lua"})
 # The shell's own words before a program, words that run nothing, and heads of a loop
@@ -208,9 +241,17 @@ PARTS = re.compile(r"&&|\|\||\|&|[;|\n]|(?<![<>&])&(?![<>&])")
 # A command that can do more than its words say: another program's words as a
 # command, a substitution, find's own commands.
 HIDES = re.compile(r"\$\(|`|<\(|>\(|\b(eval|xargs|exec)\b|\b(ba|z|da|k)?sh\s+(-\w+\s+)*-\w*c\b|\s-(exec|execdir|ok|okdir)\b")
-HELD_KINDS = (("deletes", "Deletes"), ("installs", "Installs or removes software"), ("services", "Changes a service"),
+# A substitution's command ($( ), backticks, <( )), which runs before the command
+SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`|[<>]\(([^()]*)\)")
+# A program downloaded and run at once: `curl … | sudo sh`, `sh -c "$(wget …)"`, `bash <(curl …)`
+DOWNLOADS = re.compile(r"\b(?:curl|wget|aria2c)\b[^;&\n]*\|\s*(?:(?:sudo|doas|pkexec|run0|env)\s+(?:-\S+\s+)*)?"
+                       r"(?:(?:ba|z|da|k)?sh|python3?|perl|ruby|node)\b"
+                       r"|\b(?:(?:ba|z|da|k)?sh|python3?)\b[^;&\n|]*(?:\$\(|<\()\s*(?:curl|wget)\b")
+# The time of a cron job before its command: five fields, or @daily and the like
+CRON_TIME = re.compile(r"^\s*(?:@\w+|(?:\S+\s+){5})")
+HELD_KINDS = (("downloads", "Downloads a program from the internet and runs it"), ("deletes", "Deletes"), ("installs", "Installs or removes software"), ("services", "Changes a service"),
               ("stops", "Stops a program"), ("overwrites", "Can overwrite a file"),
-              ("secrets", "Shows other programs' passwords and keys"),
+              ("secrets", "Shows other programs' passwords and keys"), ("keys", "Shows passwords and keys"),
               ("hides", "Runs a command that can do more than it says"), ("unreadable", "Runs a command kortex cannot read"))
 OTHER_KINDS = (("network", "Changes your network"), ("files", "Creates or changes files"), ("runs", "Runs a command"),
                ("looks", "Only looks"))
@@ -368,6 +409,8 @@ def kinds_of(part):
         found.add("files")
     if name == "ps" and looks_more(name, args):
         found.add("secrets")
+    if name in READERS:  # what patina's read rules keep back, printed by a command
+        found |= {k for k in (secret_path(a, name in SEARCHERS) for a in args if not a.startswith("-")) if k}
     if not found:
         looks = (name in LOOKS and not looks_more(name, args) or two in LOOK_ONLY or name in NETWORK or name in SERVICES
                  or name in PACKAGES and (sub in LOOKS_AT_SOFTWARE or not sub and name in ("dpkg", "pacman")))
@@ -396,6 +439,19 @@ def service_risk(service, tool):
     return f"Changes something in {service}", True
 
 
+def command_kinds(command):
+    """(the kinds of every part of a command, whether one runs as root, the command as
+    read: its quoted words' `;`, `|` and `>` no shell's, its quiet redirects gone)."""
+    command = QUOTED.sub(lambda m: re.sub(r"[;&|<>\n()]", " ", m.group()), command)
+    command = QUIET.sub(" ", command)
+    found, root = set(), False
+    for part in PARTS.split(command):
+        kinds, as_root = kinds_of(part)
+        found |= kinds
+        root = root or as_root
+    return found, root, command
+
+
 def risk(p):
     """(what a step that asks would do, in a few words; whether it is held): a held
     step asks every time, also after "Allow the rest of this task". Held are what
@@ -415,15 +471,22 @@ def risk(p):
     if command.strip():
         command = without_heredocs(command)
         hides = HIDES.search(command)
-        command = QUOTED.sub(lambda m: re.sub(r"[;&|<>\n()]", " ", m.group()), command)
-        command = QUIET.sub(" ", command)
-        found, root = set(), False
-        for part in PARTS.split(command):
-            kinds, as_root = kinds_of(part)
-            found |= kinds
+        # what runs inside a substitution, and in a cron job a command adds, is read too
+        inner = [next(g for g in m.groups() if g is not None) for m in SUBSTITUTION.finditer(command)]
+        if re.search(r"\bcrontab\b|/cron", command):
+            inner += [CRON_TIME.sub("", q.group()[1:-1]) for q in QUOTED.finditer(command)]
+        downloads = DOWNLOADS.search(command)
+        inputs = re.findall(r"(?<![<\d])\d?<(?![<(&])\s*([^\s<>&|;()]+)", command)  # `cat < ~/.ssh/id_ed25519`
+        found, root, command = command_kinds(command)
+        for text in inner:
+            kinds, as_root = command_kinds(text)[:2]
+            found |= kinds - {"looks", "runs"}
             root = root or as_root
+        found |= {k for k in map(secret_path, inputs) if k}
         if hides:
             found.add("hides")
+        if downloads:  # its own words: "can do more than it says" said nothing of it
+            found = found - {"hides"} | {"downloads"}
         if re.search(r"(?<!>)>(?!>)", command):
             found.add("overwrites")  # `>`, `2>`, `&>`: a file emptied before it is written
         elif ">>" in command:
@@ -449,6 +512,10 @@ def risk(p):
             return "Changes a service", True
         return "Changes a file", False
     if kind in ("read", "grep"):
+        meta = p.get("metadata") or {}
+        paths = [meta.get(k) for k in ("path", "filePath", "filepath") if meta.get(k)] + list(p.get("patterns") or [])
+        if any(secret_path(path, kind == "grep") for path in paths if path != "*"):
+            return "Shows passwords and keys", True
         return "Reads what is in your files", True
     if kind == "webfetch":
         return "Sends this address to the web", False
@@ -1932,6 +1999,8 @@ def asked_for(p, messages=()):
     if p.get("permission") == "edit" and meta.get("filepath"):
         return "\n".join([str(meta["filepath"])] + changed_lines(meta.get("diff")))
     patterns = p.get("patterns") or []
+    if p.get("permission") == "grep" and meta.get("path"):  # what it looks for, and where
+        return f"{', '.join(patterns) or '*'} in {meta['path']}"
     if patterns in ([], ["*"]):
         told = ", ".join(given_words(tool_input(p, messages)))
         if told:

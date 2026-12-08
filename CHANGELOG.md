@@ -18,6 +18,22 @@ The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in pat
   `&>`), a substitution (`$( )`, backticks) or a second command (`;`, `&&`, `||`, a
   pipe, a new line) asks as ever. The Always is kept across restarts in
   `~/.config/kortex/always`, a line a rule; delete one to take it back.
+- A command that prints a file patina's read rules keep from the agent (a private key
+  in `~/.ssh`, a `.token` or `.key`, the keys under `~/.config/patina/services` and
+  `ai`, `~/.gnupg`) reads "Shows passwords and keys", and one that prints another
+  program's environment (`/proc/…/environ`, `cmdline`) "Shows other programs' passwords
+  and keys", where `cat ~/.ssh/id_ed25519` and `cat /proc/<pid>/environ` read "Only
+  looks". Both ask every time.
+- A search's row names the folder it searches ("searching files: secret in
+  ~/.config/patina"), and one in or above a place of keys reads "Shows passwords and
+  keys": one Allow on "searching files: secret" sent a service's token to the model.
+
+### Changed
+
+- A program downloaded and run at once (`curl … | sudo sh`, `sh -c "$(wget …)"`) reads
+  "Downloads a program from the internet and runs it", with "as root" where it is;
+  what runs inside a substitution (`` echo `rm x` ``) and in a cron job a command
+  adds (`rm -rf` in a crontab line) is read for what it deletes and the like.
 
 ## [0.11.0] - 2026-11-30
 
