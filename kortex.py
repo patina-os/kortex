@@ -21,6 +21,7 @@ a quiet quarter of an hour.
 """
 
 import base64
+import configparser
 import html
 import http.client
 import json
@@ -84,9 +85,16 @@ ASKING = frozenset({
     "erkläre", "erklaere", "erklär", "hilf", "bitte", "mach", "mache", "schreib",
     "schreibe", "installiere", "repariere", "aktualisiere", "zeig", "zeige", "ändere",
     "aendere", "stell",
+    # what a request to tidy, connect or switch something starts with (the test round of
+    # 8 December 2026: "clean up my disk" came last, under Plasma's results)
+    "clean", "clear", "free", "delete", "remove", "uninstall", "turn", "connect", "disconnect", "give", "check",
+    "speed", "find", "repair", "restore", "lösche", "loesche", "entferne", "räume", "raeume", "prüfe", "pruefe",
+    "verbinde", "schalte", "gib", "finde", "suche",
 })
 # Not among them: do, set, show, make and change, which start the names of settings
-# ("do not disturb", "show hidden files") as often as a request.
+# ("do not disturb", "show hidden files") as often as a request. A search of five words
+# or more reads as a request whatever it starts with.
+ASKING_WORDS = 5
 # With one of these, two words are a request: "install photocraft" would else leave
 # KRunner's own "Run install photocraft" first, which runs coreutils' install.
 ASKING_TWO = frozenset({"install", "installiere"})
@@ -1422,12 +1430,13 @@ def parse(query, agent=None):
 
 def asking(text):
     """True when a search reads as a request to the agent rather than a search: it ends
-    with a question mark, or it has three words or more and starts with a question or a
-    request (ASKING), or two and starts with install (ASKING_TWO)."""
+    with a question mark, it has three words or more and starts with a question or a
+    request (ASKING), or two and starts with install (ASKING_TWO), or it is a sentence
+    of ASKING_WORDS words or more."""
     words = text.lower().split()
     first = words[0].strip(",.:!") if words else ""
     return (text.rstrip().endswith("?") or (len(words) >= 3 and first in ASKING)
-            or (len(words) >= 2 and first in ASKING_TWO))
+            or (len(words) >= 2 and first in ASKING_TWO) or len(words) >= ASKING_WORDS)
 
 
 def given_words(given, most=60):
@@ -1474,7 +1483,12 @@ def denied(part):
 EXAMPLES = ("why is my wifi slow?", "what keeps the fan busy?")  # for the empty palette; both only look
 # The row under the answer still on its way when a follow-up was sent (answered_meanwhile)
 NEXT_WAITS = "Your next message waits until this answer ends"
-DENIED = "Stopped: you denied the last step, so it did not run. Say what to do instead."
+# After a Deny, first, before what the agent had said it would do (the test round of 8
+# December 2026: its "…doing so." came first and read as done); "nothing was changed"
+# only where no step ran before it
+DENIED = "Stopped: you said no, nothing was changed. Say what to do instead."
+DENIED_AFTER = "Stopped: you said no, so that step did not run. Say what to do instead."
+PLANNED = "What it had planned: "
 # The user's own Stop: what the agent wrote until then stays, under these words, not an error
 STOPPED = "You stopped it here. Say what to do instead."
 # What an agent's provider that cannot be reached, or refuses its key, says (opencode
@@ -1681,8 +1695,9 @@ def answer_of(messages):
     it got there, not the answer; all it said when nothing follows the last step;
     UNFINISHED after it when it took steps and said nothing since, or announced more;
     NO_ANSWER when it did neither. When the last thing in the reply is a step the user
-    denied, what it said before that step, what ran before it and that it stopped there:
-    opencode ends the turn on a Deny, and the words before read as if it went on. A Stop
+    denied, that it stopped there, what ran before it and what it said before that step,
+    as what it had planned: opencode ends the turn on a Deny, and the words before read
+    as if it went on. A Stop
     of the user's keeps what it wrote."""
     said, steps, error = reply_of(messages)
     parts = [p for p in reply_parts(messages) if p.get("type") in ("text", "tool")
@@ -1693,7 +1708,7 @@ def answer_of(messages):
         ran = [w for w in (step_words(p) for p in parts[:-1] if p["type"] == "tool"
                            and (p.get("state") or {}).get("status") in ("completed", "error")) if w]
         before = ["What ran before it: " + ("… · " if len(ran) > 4 else "") + " · ".join(ran[-4:])] if ran else []
-        return said[-1:] + before + [DENIED]
+        return [DENIED_AFTER if ran else DENIED] + before + [PLANNED + w for w in said[-1:]]
     if error == "Aborted":
         return (after or said[-1:]) + [STOPPED]
     if cut_off(messages):
@@ -1987,13 +2002,45 @@ def markup(text):
     return html.escape(text, quote=False).replace("\n", "<br>")
 
 
-def rich(text):
+_accent = {}  # the desktop's accent colour, by the mtime of the file it is read from
+
+
+def accent():
+    """The desktop's accent colour as "#rrggbb", from Plasma's kdeglobals (the accent the
+    user picked, else the colour scheme's focus colour), or "" without one."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "kdeglobals"
+    seen = mtime(path)
+    if seen not in _accent:
+        found = ""
+        try:
+            config = configparser.ConfigParser(strict=False, interpolation=None)
+            config.read_string(path.read_text(errors="replace"))
+            for section, key in (("General", "accentcolor"), ("Colors:View", "decorationfocus")):
+                rgb = config.get(section, key, fallback="").split(",")
+                if len(rgb) >= 3 and all(c.strip().isdigit() for c in rgb[:3]):
+                    found = "#" + "".join(f"{min(int(c), 255):02x}" for c in rgb[:3])
+                    break
+        except (OSError, configparser.Error):
+            pass
+        _accent.clear()
+        _accent[seen] = found
+    return _accent[seen]
+
+
+# A number and its unit, which a row's wrap split ("2.1 / GB"): joined by a no-break space
+UNIT = re.compile(r"(\d) +(?=(?:[KMGTP]i?B|[kKMGTP]?B|bytes?|°C|ms|min|s|h|[kMG]?Hz|W|V|px|dpi|fps)(?![\w/]))")
+
+
+def rich(text, color=None):
     """An answer as KRunner's styled text: escaped, and the Markdown a model writes
     whatever it is told, read as far as a row can show it: **bold** and *italics*, a
     heading as a bold line, a list's dash as a bullet, a table's row with · between its
-    cells, a link as its words, a quote without its mark, and code without its
-    backticks and fences. A code block's lines stay as written, their indent too: a
+    cells, a link as its words, a quote without its mark, code without its backticks
+    and fences, and inline code in the desktop's accent colour (`color`, `accent()`;
+    "" for none: a notification's markup has no colour), as written. A number and its
+    unit stay on one line. A code block's lines stay as written, their indent too: a
     `# comment` in it was a heading."""
+    color = accent() if color is None else color
     lines, code = [], False
     for line in text.split("\n"):
         bare = line.strip()
@@ -2009,9 +2056,15 @@ def rich(text):
         if bare.startswith("|") and bare.endswith("|") and len(bare) > 1:
             line = " · ".join(cell.strip() for cell in bare.strip("|").split("|"))
         line = re.sub(r"^\s*>\s?", "", line)  # a quote's mark
+        spans = []  # inline code, kept as written, away from what reads bold and italics
+
+        def keep(m, spans=spans):
+            spans.append(html.escape(m.group(1), quote=False))
+            return f"\x02{len(spans) - 1}\x03"
+        line = re.sub(r"`([^`\n]+)`", keep, line)
         line = re.sub(r"\[([^\]\n]+)\]\([^)\s]+\)", r"\1", line)  # a link: its words
         line = line.replace("\\*", "\x00").replace("\\_", "\x01")  # escaped by the model: shown as written
-        line = html.escape(line, quote=False).replace("`", "")
+        line = UNIT.sub("\\1\u00a0", html.escape(line, quote=False).replace("`", ""))
         heading = re.match(r"\s*#{1,6}\s+(.*)", line)
         if heading:
             line = "**" + heading.group(1).replace("**", "") + "**"
@@ -2020,6 +2073,8 @@ def rich(text):
         line = re.sub(r"(?<![\w*])\*(?![\s*])([^*]+?)(?<![\s*])\*(?![\w*])", r"<i>\1</i>", line)
         line = re.sub(r"(?<![\w_])_(?![\s_])([^_]+?)(?<![\s_])_(?![\w_])", r"<i>\1</i>", line)
         line = line.replace("**", "")  # a bold a cut left open
+        line = re.sub(r"\x02(\d+)\x03", lambda m, spans=spans: (f'<font color="{color}">{spans[int(m.group(1))]}</font>'
+                                                              if color else spans[int(m.group(1))]), line)
         lines.append(line.replace("\x00", "*").replace("\x01", "_"))
     return "<br>".join(lines)
 
@@ -2465,8 +2520,8 @@ def ending(messages, meanwhile=True):
     end = answer[-1]
     if end == NO_ANSWER:
         return f"{NAME} stopped", NO_ANSWER + " Show opens the conversation, to ask again."
-    if end == DENIED:
-        return f"{NAME} answered", DENIED
+    if answer[0] in (DENIED, DENIED_AFTER):
+        return f"{NAME} answered", head("\n".join(answer), MAX_NOTE)
     if end in (UNFINISHED, STOPPED, THOUGHT_ONLY):
         before = answer[-2] if len(answer) > 1 else ""
         body = (head(before, MAX_NOTE - len(end) - 1) + "\n" if before else "") + end
@@ -3270,7 +3325,7 @@ class Kortex:
             return
         log(f"{summary} after {seconds(self.now() - self.asked_at)}")
         if self.shown is None:  # an answer's Markdown read, as in the palette
-            self.notify(summary, rich(body or "Done."), max(self.told, 0), styled=True)
+            self.notify(summary, rich(body or "Done.", ""), max(self.told, 0), styled=True)
         self.asked_at = None
         self.rest = None  # the yes was for this request; `ran` stays for its answer to show
 
@@ -3371,7 +3426,8 @@ class Kortex:
                     self.waits_since.pop(session, None)
                     summary, body = ending(state["messages"])
                     log(f"{summary} in an earlier conversation")
-                    self.notify(summary, markup(head(request, 60)) + "<br>" + rich(body), session=session, styled=True)
+                    self.notify(summary, markup(head(request, 60)) + "<br>" + rich(body, ""), session=session,
+                                styled=True)
 
             self.work(fetch, fetched, "earlier" + SEP + session)
 

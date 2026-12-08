@@ -31,7 +31,8 @@ kortex ›     ⚠ Changes your network
   menu, ends with "Ask kortex: …", below what Plasma finds. A search that reads as a
   question or a request comes first instead: it ends with `?`, or it has three words
   or more and starts with a question word or a request (how, why, what, can, please,
-  fix, install, wie, warum, was, kann, bitte, hilf, installiere and the like). With
+  fix, install, clean, free, delete, turn, connect, check, wie, warum, was, kann,
+  bitte, hilf, installiere and the like), or it has five words or more. With
   "install" two words are enough ("install photocraft"), since KRunner's own first
   row for them runs the `install` command. Words that start the names of settings
   as often as a request (do, set, show, make, change) are not among them. With a

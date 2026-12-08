@@ -65,6 +65,17 @@ The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in pat
 
 ### Changed
 
+- After Don't, stop here, the answer starts with "Stopped: you said no, nothing was
+  changed" ("so that step did not run" where steps ran before it), and what the agent
+  had said before the step follows as "What it had planned: …"; its "…doing so." came
+  first and read as done.
+- Inline code in an answer is set in the desktop's accent colour (Plasma's accent, from
+  `kdeglobals`), where it read as plain prose, and a number keeps its unit on its line
+  (a no-break space: "2.1 GB" was split across two lines).
+- "Ask kortex" comes first for requests that start with clean, free, delete, remove,
+  turn, connect, give, check and the like (lösche, entferne, verbinde, schalte in
+  German), and for any search of five words or more: "clean up my disk" came last,
+  under Plasma's results.
 - A program downloaded and run at once (`curl … | sudo sh`, `sh -c "$(wget …)"`) reads
   "Downloads a program from the internet and runs it", with "as root" where it is;
   what runs inside a substitution (`` echo `rm x` ``) and in a cron job a command

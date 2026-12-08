@@ -815,7 +815,8 @@ class View(unittest.TestCase):
         self.assertEqual(answer[4]["subtext"], "Enter copies · 1 step")
         self.assertEqual(kortex.tool_line(no), "bash rm -rf ~/Downloads/.cache (denied)")
         state["messages"] = [user("clean up"), assistant(text("I will delete the cache."), no)]
-        self.assertEqual(kortex.view(state)[0][1], "I will delete the cache.<br>" + kortex.DENIED)
+        # that it stopped and nothing changed first; the agent's words after, as its plan
+        self.assertEqual(kortex.view(state)[0][1], kortex.DENIED + "<br>What it had planned: I will delete the cache.")
         state["messages"] = [user("clean up"), assistant(no, text("Then I leave it."))]  # an agent that goes on
         self.assertEqual(kortex.view(state)[0][1], "Then I leave it.")
         state["messages"] = [user("clean up"), assistant(tool("bash", command="true"))]
@@ -824,12 +825,14 @@ class View(unittest.TestCase):
         ran = [tool("bash", command="rm -rf ~/.cache/pip/*"), tool("bash", command="du -sh ~/.cache")]
         state["messages"] = [user("clean up"), assistant(text("I'll clean the caches."), *ran, no)]
         self.assertEqual(kortex.answer_of(state["messages"]), [
-            "I'll clean the caches.", "What ran before it: rm -rf ~/.cache/pip/* · du -sh ~/.cache", kortex.DENIED])
+            kortex.DENIED_AFTER, "What ran before it: rm -rf ~/.cache/pip/* · du -sh ~/.cache",
+            "What it had planned: I'll clean the caches."])
         k, oc, desk, _clock = new()
         k.run("ask" + SEP + "clean up", "", menu=True)
         oc.history = [user("clean up"), assistant(text("I will delete the cache."), no)]
         k.tick()
-        self.assertEqual(desk.notes[-1][:2], ("kortex answered", kortex.DENIED))
+        self.assertEqual(desk.notes[-1][:2], ("kortex answered", kortex.DENIED
+                                              + "<br>What it had planned: I will delete the cache."))
 
     def test_a_retry_says_why_and_when(self):
         # opencode's status of a request its provider put off: the provider's words may be
@@ -980,7 +983,7 @@ class View(unittest.TestCase):
     def test_an_answer_s_markdown_is_read(self):
         said = ("Your home is 1.6 GB:\n\n| Path | Size |\n|---|---|\n| `~/.npm` | 506 MB |\n\n### Next\n"
                 "- **npm cache**: run `npm cache clean`\n```\nnpm cache clean --force\n```\na < b * c")
-        self.assertEqual(kortex.rich(said), "Your home is 1.6 GB:<br><br>Path · Size<br>~/.npm · 506 MB<br><br><b>Next</b>"
+        self.assertEqual(kortex.rich(said, ""), "Your home is 1.6\u00a0GB:<br><br>Path · Size<br>~/.npm · 506\u00a0MB<br><br><b>Next</b>"
                          "<br>• <b>npm cache</b>: run npm cache clean<br>npm cache clean --force<br>a &lt; b * c")
 
     def test_stopped_by_the_user(self):
@@ -1469,7 +1472,7 @@ class Runner(unittest.TestCase):
         oc.history[1]["parts"].append(text("It runs on 2.4 GHz <slow>."))
         oc.state = ("idle", "")
         k.tick()
-        self.assertEqual(desk.notes[1], ("kortex answered", "It runs on 2.4 GHz &lt;slow&gt;.", 1, False))
+        self.assertEqual(desk.notes[1], ("kortex answered", "It runs on 2.4\u00a0GHz &lt;slow&gt;.", 1, False))
         k.tick()
         self.assertEqual(len(desk.notes), 2)
         k.show(2)
@@ -3003,3 +3006,22 @@ class TestRoundOf8December(unittest.TestCase):
         with mock.patch.object(kortex, "log"), self.assertRaises(kortex.AgentError) as raised:
             server.request("GET", "/session/status", start=False)
         self.assertNotIsInstance(raised.exception, kortex.Busy)
+
+    def test_inline_code_is_set_apart_and_a_number_keeps_its_unit(self):
+        said = "Run `flatpak uninstall --unused`: it frees 1.4 GB, and `du -sh ~/.cache/thing_1` checks it."
+        self.assertEqual(kortex.rich(said, "#39ff88"), 'Run <font color="#39ff88">flatpak uninstall --unused</font>: '
+                         'it frees 1.4\u00a0GB, and <font color="#39ff88">du -sh ~/.cache/thing_1</font> checks it.')
+        self.assertEqual(kortex.rich("`a < b` and *c*", ""), "a &lt; b and <i>c</i>")  # a notification's: no colour
+        self.assertEqual(kortex.rich("2 steps, 3 s and 5 Windows", ""), "2 steps, 3\u00a0s and 5 Windows")
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": home}):
+            self.assertEqual(kortex.accent(), "")
+            Path(home, "kdeglobals").write_text("[General]\nAccentColor=57,255,136\n[Colors:View]\nDecorationFocus=1,2,3\n")
+            self.assertEqual(kortex.accent(), "#39ff88")
+
+    def test_common_requests_that_are_not_questions_come_first(self):
+        for said in ("clean up my disk", "free up space", "delete old downloads", "turn on bluetooth",
+                     "connect to my nextcloud", "give me a long answer", "check my battery health",
+                     "the fan is loud since this morning"):
+            self.assertTrue(kortex.asking(said), said)
+        for said in ("firefox", "do not disturb", "show hidden files", "system settings"):
+            self.assertFalse(kortex.asking(said), said)
