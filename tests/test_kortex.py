@@ -9,6 +9,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+# A home of the tests' own: kortex reads the user's opencode, Hermes and desktop files
+# (the provider's name, the accent colour), and a configured machine failed two tests.
+HOME = tempfile.mkdtemp(prefix="kortex-tests-")
+os.environ.update(HOME=HOME, XDG_CONFIG_HOME=f"{HOME}/.config", XDG_STATE_HOME=f"{HOME}/.local/state",
+                  XDG_DATA_HOME=f"{HOME}/.local/share", XDG_CACHE_HOME=f"{HOME}/.cache")
+os.environ.pop("HERMES_HOME", None)
+
 spec = importlib.util.spec_from_file_location("kortex", Path(__file__).parent.parent / "kortex.py")
 kortex = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(kortex)
