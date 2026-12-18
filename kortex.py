@@ -3525,7 +3525,8 @@ class Kortex:
         self.follow_earlier()
         state = self.current() or {}
         busy = (self.asked_at is not None or self.waiting or not state or state["status"][0] != "idle"
-                or state.get("permissions") or state.get("questions"))
+                or state.get("permissions") or state.get("questions")
+                or self.down or self.unreachable or self.busy_since is not None)
         # KRunner open on a finished answer: one more look, then none until something
         # changes; it asked the agent ten times a second while the user read (the test
         # round of 17 December 2026).
