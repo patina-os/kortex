@@ -406,7 +406,8 @@ class Parse(unittest.TestCase):
     def test_what_reads_as_a_request(self):
         for text in ("why is my wifi slow", "wifi slow?", "Wie ändere ich das Theme", "install photocraft please",
                      "What's using my disk", "install photocraft", "Installiere gimp", "please fix my printer",
-                     "bitte hilf mir", "können wir drucken", "update the system"):
+                     "bitte hilf mir", "können wir drucken", "update the system", "create a folder test",
+                     "list large files", "add an alias ll", "erstelle einen ordner"):
             self.assertTrue(kortex.asking(text), text)
         for text in ("firefox", "fix wifi", "show desktop", "holiday photos 2024", "settings", "install",
                      "do not disturb", "show hidden files", "set default applications", "make install notes"):
@@ -1310,6 +1311,21 @@ class Runner(unittest.TestCase):
             k.tick()
         self.assertEqual(oc.services_added, fetched)  # nothing more to ask while KRunner is closed
         k.match("ai ›")  # a look at the conversation fetches it again
+        self.assertGreater(oc.services_added, fetched)
+
+    def test_an_open_palette_on_a_finished_answer_asks_once(self):
+        k, oc, _desk, clock = new()
+        k.run("ask" + SEP + "x", "")
+        k.match("ai ›")
+        clock.t += 2
+        oc.history = [user("x"), assistant(text("done"))]
+        k.tick()  # followed until answered
+        k.tick()  # one more look at the finished answer
+        fetched = oc.services_added
+        for _ in range(5):
+            k.tick()
+        self.assertEqual(oc.services_added, fetched)  # KRunner open on it, nothing changes
+        k.match("ai ›")  # a new look fetches it again
         self.assertGreater(oc.services_added, fetched)
 
     def test_meta_a_opens_the_conversation_while_a_request_runs(self):

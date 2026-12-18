@@ -91,6 +91,10 @@ ASKING = frozenset({
     "clean", "clear", "free", "delete", "remove", "uninstall", "turn", "connect", "disconnect", "give", "check",
     "speed", "find", "repair", "restore", "lösche", "loesche", "entferne", "räume", "raeume", "prüfe", "pruefe",
     "verbinde", "schalte", "gib", "finde", "suche",
+    # what a request to make or arrange something starts with (the test round of 17
+    # December 2026: "create a folder test" and "list large files" came last)
+    "add", "create", "list", "compress", "extract", "move", "rename", "enable", "disable",
+    "configure", "erstelle", "füge", "fuege", "verschiebe", "benenne", "aktiviere", "deaktiviere",
 })
 # Not among them: do, set, show, make and change, which start the names of settings
 # ("do not disturb", "show hidden files") as often as a request. A search of five words
@@ -862,10 +866,12 @@ class Server:
             try:
                 # opencode leaves the first connection it accepts while it starts
                 # unanswered; a short wait per try moves on to the next one.
-                self.request("GET", health, start=False, timeout=1, quiet=True)
+                # A quarter of a second: a one-second try cost a first question a
+                # second more than the start (the test round of 17 December 2026).
+                self.request("GET", health, start=False, timeout=0.25, quiet=True)
                 return
             except AgentError:
-                time.sleep(0.2)
+                time.sleep(0.1)
         raise AgentError(f"{command[0]} did not answer within {wait} seconds")
 
     def stop(self):
@@ -1644,6 +1650,7 @@ NOT_TAKEN_AFTER = 20  # seconds a request may sit unanswered while the agent is 
 # showed nothing. Said before the request goes, with a row that logs in (LOGIN_ROW).
 NO_KEY = "{name} has no key yet, so the agent cannot answer. Log in with " + LOGIN + "."
 LOGIN_ROW = ("Log in to the agent's provider", "Enter opens the login in a terminal")
+WELCOME_ROW = ("Open patina's welcome", "Mail, cloud, passwords, phone and git, without the agent")
 
 
 def needs_login(text):
@@ -2622,6 +2629,7 @@ class Kortex:
         self.now = now
         self.background = background
         self.session = None  # the conversation `kortex ›` shows
+        self.settled_on = None  # the query KRunner shows on a finished answer, looked at once
         self.state = None  # (session, what the agent said of it last)
         self.sessions = None  # the recent conversations, as the agent listed them last
         self.down = False  # the last request found no server, or none that answered
@@ -2904,6 +2912,10 @@ class Kortex:
                                  self.problem_was + (" · Enter asks again" if again else ""), (), True))
             if needs_login(self.problem):
                 matches.append(match("login", LOGIN_ROW[0], "dialog-password", 0.94, LOGIN_ROW[1]))
+                # Without a working agent, patina's welcome still sets up what a first day
+                # asks for (the test round of 17 December 2026).
+                if self.desktop.patina():
+                    matches.append(match("welcome", WELCOME_ROW[0], "system-help", 0.935, WELCOME_ROW[1]))
         matches += self.earlier_waiting()
         if self.waiting:
             return matches + [self.waiting_match()]
@@ -3177,6 +3189,9 @@ class Kortex:
             self.panel()
         elif kind == "login":
             self.login()
+        elif kind == "welcome":
+            self.last_activity = self.now()
+            self.desktop.launch([self.desktop.patina(), "welcome", "--window"], {})
         elif kind == "hint" and action == "instructions":
             self.instructions()
         elif kind in ("hint", "waiting"):
@@ -3509,10 +3524,15 @@ class Kortex:
         next look at the conversation fetches it."""
         self.follow_earlier()
         state = self.current() or {}
-        if ((self.shown is not None or self.asked_at is not None or self.waiting or not state
-                or state["status"][0] != "idle" or state.get("permissions") or state.get("questions"))
-                and not (self.shown is None and self.waits_long(self.session))):
+        busy = (self.asked_at is not None or self.waiting or not state or state["status"][0] != "idle"
+                or state.get("permissions") or state.get("questions"))
+        # KRunner open on a finished answer: one more look, then none until something
+        # changes; it asked the agent ten times a second while the user read (the test
+        # round of 17 December 2026).
+        settled = not busy and self.shown is not None and self.settled_on == self.shown
+        if (busy or self.shown is not None) and not settled and not (self.shown is None and self.waits_long(self.session)):
             self.refresh(start=False)
+        self.settled_on = self.shown if not busy else None
         for p in (self.current() or {}).get("permissions", []):
             if p["id"] not in self.logged:
                 self.logged.add(p["id"])
