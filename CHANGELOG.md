@@ -7,7 +7,9 @@ What changed in each release of kortex. The format follows
 
 ## [Unreleased]
 
-The fixes of patina's test rounds of 8 and 17 December 2026 (`docs/test-round.md` in
+## [0.13.0] - 2026-12-18
+
+The fixes of patina's speed round of 17 December 2026 (`docs/test-round.md` in
 patina).
 
 ### Changed
@@ -21,6 +23,11 @@ patina).
   do; "create a folder test" came last, under Plasma's results.
 - When the provider refuses its key, a row beside the login opens patina's welcome,
   which sets up mail, cloud, passwords, the phone and git without the agent.
+
+## [0.12.0] - 2026-12-08
+
+The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in patina).
+This release was tagged without its version: it calls itself 0.11.0.
 
 ### Security
 
