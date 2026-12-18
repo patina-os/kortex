@@ -7,7 +7,20 @@ What changed in each release of kortex. The format follows
 
 ## [Unreleased]
 
-The fixes of patina's test round of 8 December 2026 (`docs/test-round.md` in patina).
+The fixes of patina's test rounds of 8 and 17 December 2026 (`docs/test-round.md` in
+patina).
+
+### Changed
+
+- A palette left open on a finished answer no longer asks the agent ten times a
+  second while you read: kortex looks once more, then waits until something changes.
+- The first question after the agent's server stopped waits about a second less: kortex
+  checks every tenth of a second whether the server is up, not once a second.
+- Requests that start with add, create, list, compress, extract, move, rename, enable,
+  disable or configure (and their German words) put "Ask kortex" first, as questions
+  do; "create a folder test" came last, under Plasma's results.
+- When the provider refuses its key, a row beside the login opens patina's welcome,
+  which sets up mail, cloud, passwords, the phone and git without the agent.
 
 ### Security
 
