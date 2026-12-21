@@ -7,6 +7,15 @@ What changed in each release of kortex. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A sum, a conversion, a file's name or a command no longer puts "Ask kortex" first
+  because it has five words ("2 + 3 * 4", "Rechnung Stadtwerke Dezember 2026 pdf",
+  "git log --oneline -n 5"), where Enter sent it to the agent. A search of five words or
+  more comes first only when it is a sentence ("the fan is loud since this morning"),
+  and a web address or a command with options never does; "Ask kortex" is below what
+  Plasma finds for them, as for any other search.
+
 ## [0.13.0] - 2026-12-18
 
 The fixes of patina's speed round of 17 December 2026 (`docs/test-round.md` in

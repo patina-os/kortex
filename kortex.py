@@ -98,8 +98,21 @@ ASKING = frozenset({
 })
 # Not among them: do, set, show, make and change, which start the names of settings
 # ("do not disturb", "show hidden files") as often as a request. A search of five words
-# or more reads as a request whatever it starts with.
+# or more that starts with none of these reads as a request only with one of SPEAKING
+# in it, the words of a sentence ("the fan is loud since this morning"): a sum, a
+# conversion or a file's name has as many words, and Enter on it would send it to the
+# agent, a cloud one too ("Rechnung Stadtwerke Dezember 2026 pdf").
 ASKING_WORDS = 5
+SPEAKING = frozenset({
+    "i", "i'm", "i've", "my", "me", "we", "our", "it", "it's", "you", "your", "is", "are", "isn't", "aren't",
+    "doesn't", "don't", "can't", "won't", "not", "need", "want", "please", "ich", "mein", "meine", "meinen",
+    "meinem", "meiner", "mir", "mich", "wir", "unser", "unsere", "es", "du", "ist", "sind", "nicht", "kein",
+    "keine", "keinen", "brauche", "will", "möchte", "moechte", "bitte",
+})
+# Words of ASKING that are programs too: with an option after them ("find . -name x",
+# "install -m 755 x") the search is a command, for KRunner's own "Run …".
+ASKING_PROGRAMS = frozenset({"find", "install"})
+OPTION = re.compile(r"--?[a-zA-Z]")
 # With one of these, two words are a request: "install photocraft" would else leave
 # KRunner's own "Run install photocraft" first, which runs coreutils' install.
 ASKING_TWO = frozenset({"install", "installiere"})
@@ -1470,12 +1483,19 @@ def parse(query, agent=None):
 def asking(text):
     """True when a search reads as a request to the agent rather than a search: it ends
     with a question mark, it has three words or more and starts with a question or a
-    request (ASKING), or two and starts with install (ASKING_TWO), or it is a sentence
-    of ASKING_WORDS words or more."""
-    words = text.lower().split()
-    first = words[0].strip(",.:!") if words else ""
-    return (text.rstrip().endswith("?") or (len(words) >= 3 and first in ASKING)
-            or (len(words) >= 2 and first in ASKING_TWO) or len(words) >= ASKING_WORDS)
+    request (ASKING), or two and starts with install (ASKING_TWO), or it is a sentence:
+    ASKING_WORDS words or more, one of SPEAKING among them. A web address and a command
+    with options do not."""
+    words = [w.strip(",.:;!").replace("\u2019", "'") for w in text.lower().split()]
+    if not words or "://" in words[0]:
+        return False
+    if text.rstrip().endswith("?"):
+        return True
+    first = words[0]
+    if any(OPTION.match(w) for w in words[1:]) and (first in ASKING_PROGRAMS or first not in ASKING):
+        return False
+    return ((len(words) >= 3 and first in ASKING) or (len(words) >= 2 and first in ASKING_TWO)
+            or (len(words) >= ASKING_WORDS and not SPEAKING.isdisjoint(words)))
 
 
 def given_words(given, most=60):
