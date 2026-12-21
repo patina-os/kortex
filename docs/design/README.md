@@ -52,3 +52,27 @@ rows that only filled space to keep five rows were left out.
 - A KRunner release breaks the refresh kortex depends on (`querySingleRunner` with a
   word joiner), or its row layout: B or C, which need it only for the first row.
 - Handing over is used by most: per-plan approval, then D's Ask me switch.
+
+## A window for the conversation (December 2026)
+
+[`chat-window.html`](chat-window.html): a mock of B with D's docking, to click through.
+A proposal, not a decision: kortex still answers in KRunner.
+
+**Why the question came back.** Not a tester's report but a concern about the design:
+the conversation takes KRunner's one field and window, and quick jobs turn out to need
+some back and forth, for which the palette shows only the last answer.
+
+**What it proposes.** KRunner stays the place to search and to start a request; Enter
+on "Ask kortex" and Meta+A open a window of kortex's own. An ordinary window, not a
+widget's popup, because it is to stay open when the user clicks elsewhere. It docks at
+the right edge on request, where it could take the terminal panel's place. The text
+field keeps the focus when a step asks, so Enter never allows one by accident.
+
+**To find out before it is built.**
+
+- Whether Meta+A brings the open window to the front with the keyboard on Wayland, on
+  a real Plasma desktop.
+- What Qt from Debian's archive (PyQt6 or PySide6) adds to an install, on both
+  architectures.
+- The three choices at the end of the page: where it opens, whether other windows may
+  cover it, and whether Meta+A goes on with the last conversation.
