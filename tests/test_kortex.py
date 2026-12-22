@@ -3078,3 +3078,21 @@ class TestRoundOf8December(unittest.TestCase):
             self.assertTrue(kortex.asking(said), said)
         for said in ("firefox", "do not disturb", "show hidden files", "system settings"):
             self.assertFalse(kortex.asking(said), said)
+
+    def test_a_long_search_that_is_no_sentence_stays_a_search(self):
+        for said in ("2 + 3 * 4", "12 * (4 + 3) / 2", "5 feet 11 inches in cm",  # sums and conversions
+                     "Rechnung Stadtwerke Dezember 2026 pdf", "Annual report 2026 final draft",  # files
+                     "The Lord of the Rings", "dolphin ~/Documents/My Project Files 2026",
+                     "git log --oneline -n 5", "find . -name foo.txt", "install -m 755 foo /usr/local/bin",
+                     "git commit -m fix my typo", "https://example.org/search?", "", "  "):
+            self.assertFalse(kortex.asking(said), said)
+        for said in ("my wifi drops every evening", "the printer doesn\u2019t print anymore", "mein Drucker druckt seit gestern nicht",
+                     "why does ls -la show dots", "2 + 3 * 4?", "find my large old videos",
+                     "open my tax report for 2025"):
+            self.assertTrue(kortex.asking(said), said)
+
+    def test_a_sum_offers_the_agent_last(self):
+        k, _oc, _desk, _clock = new()
+        [row] = k.match("2 + 3 * 4")
+        self.assertEqual(row[1], "Ask kortex: 2 + 3 * 4")
+        self.assertEqual(row[4]["category"], kortex.CATEGORY_LOWEST)

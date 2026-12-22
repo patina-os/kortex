@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kortex: a window for the conversation</title>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- A mock to click through (docs/design/README.md). Nothing in it talks to an agent. -->
+<style>
+/* patina's aurora, dark and light: themes/aurora/theme.yaml */
+:root{
+  --b0:#000; --b1:#0b0a10; --b2:#17141f; --b3:#524a6b; --b4:#8a83a3; --b5:#d8d4e6; --b7:#f7f6fb;
+  --red:#ff5c7a; --orange:#ffa45c; --accent:#3cff9d; --on-accent:#000; --violet:#b77dff; --ring:#6d4fc2;
+  --line:#2a2538; --shadow:0 18px 50px #000c;
+  --wall:radial-gradient(60% 50% at 18% 30%,#3a2a7066,transparent 70%),radial-gradient(45% 40% at 80% 75%,#3cff9d1f,transparent 70%),linear-gradient(160deg,#0d0b1a,#05040a 60%,#0a1410);
+  --text:"Source Sans 3","Source Sans Pro","Noto Sans",system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,"DejaVu Sans Mono",monospace;
+  color-scheme:dark;
+}
+:root[data-mode=light]{
+  --b0:#f7f6fb; --b1:#eeecf5; --b2:#e0dcec; --b3:#7f779c; --b4:#5d5874; --b5:#2a2638; --b7:#0d0b14;
+  --red:#b92241; --orange:#984c0c; --accent:#077141; --on-accent:#fff; --violet:#7530ec; --ring:#6d4fc2;
+  --line:#cbc5dc; --shadow:0 18px 50px #2a263833;
+  --wall:radial-gradient(60% 50% at 18% 30%,#c9b8ff88,transparent 70%),radial-gradient(45% 40% at 80% 75%,#b5f0d077,transparent 70%),linear-gradient(160deg,#fff,#ece8f7);
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--b0);color:var(--b5);font:17px/1.5 var(--text);padding:28px 20px 56px}
+main{max-width:1240px;margin:0 auto}
+h1{font-size:28px;line-height:1.2;color:var(--b7);margin:0 0 6px}
+h2{font-size:20px;color:var(--b7);margin:36px 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+ul,ol{margin:0;padding-left:22px;max-width:70ch}
+li{margin-bottom:6px}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--violet);outline-offset:2px}
+kbd{font:13px var(--mono);border:1px solid var(--line);border-radius:4px;padding:0 5px;background:var(--b1)}
+.try{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 12px}
+.try button{background:var(--b1);border:1px solid var(--line);border-radius:6px;padding:7px 12px;font-size:15px}
+.try button:hover{border-color:var(--violet)}
+.try .end{margin-left:auto}
+
+/* the desktop */
+#desk{position:relative;height:clamp(600px,78vh,780px);overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--wall);font-size:15px;line-height:1.45}
+.win{position:absolute;display:flex;flex-direction:column;background:var(--b0);border:1px solid var(--line);border-radius:8px;overflow:hidden;box-shadow:var(--shadow)}
+.title{display:flex;align-items:center;gap:8px;height:38px;flex:none;padding:0 6px 0 12px;background:var(--b1);color:var(--b4);border-bottom:1px solid var(--line)}
+.win.active .title{color:var(--b7)}
+.win.active{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.title b{font-weight:600;white-space:nowrap}
+.title .detail{color:var(--b4);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title .sp{margin-left:auto;display:flex;gap:2px}
+.icon{width:30px;height:28px;border:0;background:none;border-radius:5px;display:grid;place-items:center;padding:0;color:inherit}
+.icon:hover{background:var(--b2)}
+svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;display:block}
+
+#notes{left:4%;top:6%;width:min(520px,82%);height:62%;z-index:1}
+#notes textarea{flex:1;border:0;resize:none;background:var(--b0);padding:16px 18px;outline:0}
+
+#chat{z-index:3;width:min(560px,calc(100% - 24px));height:min(560px,calc(100% - 76px));left:50%;top:calc(50% - 22px);transform:translate(-50%,-50%)}
+#chat.docked{left:auto;right:0;top:0;transform:none;height:calc(100% - 44px);width:clamp(340px,36%,440px);border-radius:0;border-width:0 0 0 1px}
+#chat.back{z-index:1}
+#log{flex:1;overflow-y:auto;padding:18px 18px 6px;display:flex;flex-direction:column;gap:14px;overscroll-behavior:contain}
+.you{align-self:flex-end;max-width:85%;background:var(--b2);color:var(--b7);padding:8px 12px;border-radius:10px 10px 2px 10px;overflow-wrap:anywhere}
+.queued{opacity:.75}
+.queued small{display:block;color:var(--b4)}
+.say{max-width:62ch;overflow-wrap:anywhere}
+.say p{margin:0 0 8px}.say p:last-child{margin:0}
+.steps{color:var(--b4);font-size:14px}
+.steps summary{cursor:pointer;width:max-content;max-width:100%}
+.steps code{display:block;font:13px/1.6 var(--mono);color:var(--b5);padding-left:16px;overflow-wrap:anywhere}
+.done{display:flex;gap:7px;align-items:center;color:var(--b4);font-size:14px}
+.done svg{color:var(--accent);flex:none}.done.no svg{color:var(--red)}
+.work{display:flex;gap:9px;align-items:center;color:var(--b4);font-size:14px;font-variant-numeric:tabular-nums}
+.spin{width:12px;height:12px;flex:none;border-radius:50%;border:2px solid var(--b3);border-top-color:var(--accent);animation:turn 1s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
+.ask{border:1px solid var(--orange);border-radius:8px;padding:12px 14px;background:var(--b1)}
+.ask .risk{color:var(--orange);font-weight:600}
+.ask pre{margin:8px 0 12px;font:13px/1.5 var(--mono);background:var(--b0);border:1px solid var(--line);border-radius:5px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.b{background:var(--b2);border:1px solid var(--line);border-radius:6px;padding:6px 14px;font-weight:600}
+.b:hover{border-color:var(--violet)}
+.b.go{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{background:none;border:1px solid var(--line);border-radius:14px;padding:4px 12px;font-size:14px;text-align:left}
+.chips button:hover{border-color:var(--accent)}
+form.compose{display:flex;gap:8px;padding:10px 12px 12px;flex:none}
+.compose input{flex:1;min-width:0;height:38px;background:var(--b1);border:1px solid var(--line);border-radius:6px;padding:0 12px}
+.compose input:focus{outline:0;border-color:var(--accent)}
+::placeholder{color:var(--b4);opacity:1}
+
+/* KRunner */
+#kr{position:absolute;z-index:6;left:50%;top:22%;transform:translateX(-50%);width:min(600px,calc(100% - 24px));background:var(--b1);border:1px solid var(--line);border-radius:8px;padding:8px;box-shadow:var(--shadow)}
+#kr input{width:100%;height:36px;background:var(--b0);border:1px solid var(--accent);border-radius:5px;padding:0 10px;outline:0}
+#kr ul{list-style:none;margin:6px 0 0;padding:0;max-width:none}
+#kr li{margin:0;display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:7px 10px;border-radius:5px;cursor:pointer}
+#kr li[aria-selected=true]{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+#kr li span:first-child,#kr li small{color:var(--b4);font-size:13px}
+#kr li b{font-weight:400;color:var(--b7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+#note{position:absolute;z-index:5;right:14px;bottom:58px;width:min(350px,calc(100% - 28px));background:var(--b1);border:1px solid var(--line);border-radius:8px;padding:12px 14px;box-shadow:var(--shadow)}
+#note b{display:block;color:var(--b7)}#note p{margin:2px 0 10px;font-size:14px}
+#bar{position:absolute;z-index:4;inset:auto 0 0;height:44px;background:var(--b1);border-top:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 10px}
+.task{height:32px;border:0;border-bottom:2px solid transparent;background:none;border-radius:5px 5px 0 0;padding:0 10px;display:flex;align-items:center;gap:7px;font-size:14px}
+.task:hover{background:var(--b2)}.task.on{border-color:var(--accent)}.task.need{border-color:var(--orange);color:var(--orange)}
+#start{position:absolute;left:50%;transform:translateX(-50%)}
+#clock{margin-left:auto;font-size:13px;color:var(--b4)}
+[hidden]{display:none!important}
+@media (max-width:760px){
+  body{padding:18px 10px 40px}
+  .dock,.task span,.title .detail{display:none}
+  .try .end{margin-left:0}
+  #kr li{grid-template-columns:minmax(0,1fr) auto}#kr li span:first-child{display:none}
+}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:4s}}
+</style>
+</head>
+<body>
+<main>
+<h1>A window for the conversation</h1>
+<p>KRunner stays the place to search and to start a request. The conversation gets a window that stays open. This is a drawing with canned answers: nothing here talks to an agent.</p>
+<div class="try">
+  <button data-try="search">Search <kbd>Meta+Space</kbd></button>
+  <button data-try="meta">Ask kortex <kbd>Meta+A</kbd></button>
+  <button data-try="sum">Search for a sum</button>
+  <button data-try="wifi">Ask about the wifi</button>
+  <button data-try="mode" class="end">Light or dark</button>
+  <button data-try="reset">Start over</button>
+</div>
+
+<div id="desk">
+  <section class="win" id="notes" aria-label="Notes, another window">
+    <div class="title"><b>Notes</b></div>
+    <textarea aria-label="Notes" spellcheck="false">Click here and type while kortex works.
+
+Its window stays open: beside this one when it is docked, behind it when it is not.</textarea>
+  </section>
+
+  <section class="win" id="chat" aria-label="kortex" hidden>
+    <div class="title">
+      <svg width="18" height="18" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27" stroke="var(--ring)" stroke-width="6" stroke-dasharray=".1 13.9"/><circle cx="32" cy="32" r="16" stroke="var(--violet)" stroke-width="5"/><path d="M32 21 42 39H22Z" fill="var(--accent)" stroke="none"/></svg>
+      <b>kortex</b><span class="detail">opencode · Mistral</span>
+      <span class="sp">
+        <button class="icon" id="new" aria-label="New conversation" title="New conversation"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+        <button class="icon dock" id="dock" aria-pressed="false" aria-label="Dock to the right edge" title="Dock to the right edge"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM10 3v10"/></svg></button>
+        <button class="icon" id="close" aria-label="Close" title="Close: the agent keeps working"><svg width="16" height="16" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+      </span>
+    </div>
+    <div id="log" role="log" aria-live="polite" tabindex="0" aria-label="Conversation"></div>
+    <form class="compose" autocomplete="off">
+      <input id="say" aria-label="Your message" placeholder="Ask, or say what to do">
+      <button class="b" id="send">Send</button>
+    </form>
+  </section>
+
+  <section id="kr" aria-label="Search" hidden>
+    <input id="q" role="combobox" aria-expanded="true" aria-controls="hits" aria-label="Search" placeholder="Search…" autocomplete="off" spellcheck="false">
+    <ul id="hits" role="listbox" aria-label="Results"></ul>
+  </section>
+
+  <section id="note" role="status" hidden></section>
+
+  <nav id="bar" aria-label="Taskbar">
+    <button class="task" id="t-notes">Notes</button>
+    <button class="task" id="t-chat" hidden>kortex<span id="t-state"></span></button>
+    <button class="task" id="start" aria-label="Search"><svg width="20" height="20" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="24" stroke="var(--violet)" stroke-width="5"/><path d="M32 18 46 43H18Z" fill="var(--accent)" stroke="none"/></svg></button>
+    <span id="clock">14:32</span>
+  </nav>
+</div>
+
+<h2>How it behaves</h2>
+<ul>
+  <li><b>Search stays search.</b> "Ask kortex" is the last row, or the first when the words are a question or a request. Enter on it closes KRunner and opens the window.</li>
+  <li><b>It stays.</b> A click elsewhere leaves the window where it is. Only its close button closes it, and the agent works on; a notification follows the request then.</li>
+  <li><b>The keyboard cannot allow by accident.</b> The text field keeps the focus when a step asks, so Enter never lands on Allow.</li>
+  <li><b>Docked, it takes the panel's place.</b> The same conversation at the right edge, its commands folded into each answer, in place of a second view in a terminal.</li>
+</ul>
+<h2>Still to decide</h2>
+<ol>
+  <li>Does it open in the middle, as here, or docked from the start?</li>
+  <li>May other windows cover it while it is not docked, as here, or does it stay above them?</li>
+  <li>Does Meta+A go on with the last conversation, as here, or start a new one?</li>
+</ol>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const desk = $("desk"), chat = $("chat"), log = $("log"), say = $("say"), kr = $("kr"), q = $("q"), hits = $("hits"), note = $("note");
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const CHECK = '<svg width="14" height="14" viewBox="0 0 16 16"><path d="m3 8.5 3.2 3L13 4.5"/></svg>';
+const CROSS = '<svg width="14" height="14" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
+
+/* ---- what the agent would say ---- */
+const WIFI = {
+  test: /wi-?fi|wlan|internet|network|netz/i,
+  looks: ["nmcli dev wifi list", "iw dev wlan0 link", "ping -c 4 192.168.178.1"],
+  ask: {risk: "Changes your network", words: "Your laptop is on the slow 2.4 GHz network, though the 5 GHz one is just as strong here. I'd switch to it. The connection drops for a few seconds.", cmd: "nmcli connection up home-5G"},
+  yes: ["You are on the 5 GHz network now: 480 Mbit/s instead of 38.", "It may go back to the slow one after a restart."],
+  no: "Stopped: you said no, nothing was changed. Say what to do instead.",
+  next: ["Make it stay on 5 GHz", "Why was it on the slow one?"]};
+const STAY = {
+  test: /stay|always|keep|prefer|bleib|immer/i,
+  looks: ["nmcli -f connection.autoconnect-priority connection show home-5G"],
+  ask: {risk: "Changes your network", words: "I'd give the 5 GHz network a higher priority, so it is picked first whenever it is in reach. The other one stays as the fallback.", cmd: "nmcli connection modify home-5G connection.autoconnect-priority 10"},
+  yes: ["Done. Your laptop picks the 5 GHz network first from now on, and falls back to the other one where 5 GHz does not reach."],
+  no: "Stopped: you said no, nothing was changed. Say what to do instead.", next: ["Undo that"]};
+const WHY = {
+  test: /^why was|warum war/i, looks: ["journalctl -u NetworkManager --since today"],
+  yes: ["Both networks have the same priority, so your laptop took the one it saw first after waking up. That was the 2.4 GHz one."], next: ["Make it stay on 5 GHz"]};
+const DISK = {
+  test: /disk|space|full|storage|platte|speicher/i, looks: ["df -h /home", "du -sh ~/Downloads ~/.cache"],
+  yes: ["Your disk is 71 % full: 338 of 476 GB. The largest folders are Videos (120 GB) and Downloads (64 GB)."], next: ["Which downloads are the largest?"]};
+const OTHER = {test: /./, looks: ["uname -a"], yes: ["This mock only knows a few answers. Ask why the wifi is slow, or how full the disk is, for a whole conversation."], next: ["Why is my wifi so slow?", "How full is my disk?"]};
+const answerFor = t => [WHY, STAY, WIFI, DISK, OTHER].find(a => a.test.test(t));
+
+/* ---- the conversation ---- */
+let run = null, queue = [], timers = [], started = 0;
+const later = (f, ms) => timers.push(setTimeout(f, ms));
+function add(node){ const near = log.scrollHeight - log.scrollTop - log.clientHeight < 80; log.append(node); if (near) log.scrollTop = log.scrollHeight; return node; }
+function chips(list){ const c = el("div", "chips"); for (const t of list){ const b = el("button", "", t); b.type = "button"; b.onclick = () => { send(t); say.focus(); }; c.append(b); } return c; }
+function welcome(){ log.replaceChildren(); add(el("div", "say", "Ask about this computer, or have something done. Nothing changes without your yes.")); add(chips(["Why is my wifi so slow?", "How full is my disk?"])); }
+function dropChips(){ log.querySelectorAll(".chips").forEach(c => c.remove()); }
+function send(text){
+  text = text.trim(); if (!text) return;
+  dropChips();
+  const y = add(el("div", "you", text)); log.scrollTop = log.scrollHeight;
+  if (run){ y.classList.add("queued"); y.append(el("small", "", "Waits until this answer ends")); queue.push([text, y]); return; }
+  work(text);
+}
+function work(text){
+  const a = answerFor(text); started = Date.now();
+  run = {a, state: "work"};
+  const w = add(el("div", "work")); w.innerHTML = '<span class="spin"></span><span></span>'; run.row = w;
+  const tick = () => { if (run && run.row === w){ w.lastChild.textContent = `Working · ${Math.round((Date.now() - started) / 1000)} s · ${run.doing}`; later(tick, 500); } };
+  run.doing = "looking around"; tick(); status();
+  later(() => { run.doing = "running a command"; }, 1200);
+  later(() => { steps(a.looks, w); a.ask ? askFor(a) : end(a.yes, a.next); }, 2800);
+}
+function steps(cmds, before){ const d = el("details", "steps"); d.append(el("summary", "", `Looked at ${cmds.length} thing${cmds.length > 1 ? "s" : ""}`)); cmds.forEach(c => d.append(el("code", "", c))); before.before(d); }
+function askFor(a){
+  run.row.remove(); run.row = null; run.state = "ask";
+  const c = el("div", "ask"); c.append(el("div", "risk", a.ask.risk), el("div", "", a.ask.words), el("pre", "", a.ask.cmd));
+  const r = el("div", "row"), yes = el("button", "b go", "Allow this once"), no = el("button", "b", "Don't, stop here");
+  yes.type = no.type = "button"; yes.onclick = () => decide(true); no.onclick = () => decide(false);
+  r.append(yes, no); c.append(r); run.card = c; add(c); log.scrollTop = log.scrollHeight; status(); tell();
+}
+function decide(ok){
+  const a = run.a, d = el("div", "done" + (ok ? "" : " no")); d.innerHTML = (ok ? CHECK : CROSS) + "<span></span>";
+  d.lastChild.textContent = (ok ? "You allowed: " : "You said no: ") + a.ask.cmd;
+  const held = document.activeElement && run.card.contains(document.activeElement);
+  run.card.replaceWith(d); note.hidden = true; if (held) say.focus();
+  if (!ok) return end([a.no], []);
+  run.state = "work"; run.doing = "running the command";
+  const w = run.row = add(el("div", "work")); w.innerHTML = '<span class="spin"></span><span>Working · running the command</span>'; status();
+  later(() => end(a.yes, a.next), 1700);
+}
+function end(words, next){
+  if (run.row) run.row.remove();
+  const s = el("div", "say"); words.forEach(t => s.append(el("p", "", t)));
+  const waiting = log.querySelector(".queued"); waiting ? waiting.before(s) : add(s);
+  run = null; status(true); tell(words[0]);
+  const n = queue.shift();
+  if (n){ log.append(n[1]); n[1].classList.remove("queued"); n[1].querySelector("small").remove(); work(n[0]); }
+  else if (next && next.length) add(chips(next));
+  log.scrollTop = log.scrollHeight;
+}
+function status(){ const t = $("t-chat"); $("t-state").textContent = !run ? "" : run.state === "ask" ? " · needs your yes" : " · working"; t.classList.toggle("need", !!run && run.state === "ask"); t.hidden = chat.hidden && !run; }
+function tell(answer){
+  if (!chat.hidden || (!answer && !(run && run.state === "ask"))){ return; }
+  note.replaceChildren(el("b", "", answer ? "kortex answered" : "kortex asks first · " + run.a.ask.risk), el("p", "", answer || run.a.ask.cmd));
+  const r = el("div", "row"), btn = (t, f, c) => { const b = el("button", c || "b", t); b.onclick = f; r.append(b); };
+  if (!answer){ btn("Allow this once", () => decide(true)); btn("Don't, stop here", () => decide(false)); }
+  btn("Show", openChat); note.append(r); note.hidden = false;
+}
+
+/* ---- windows ---- */
+function front(which){
+  const c = which === "chat" && !chat.hidden;
+  chat.classList.toggle("active", c); chat.classList.toggle("back", !c && !chat.classList.contains("docked")); $("notes").classList.toggle("active", which === "notes");
+  $("notes").style.zIndex = which === "notes" ? 2 : 1;
+  $("t-chat").classList.toggle("on", c); $("t-notes").classList.toggle("on", which === "notes");
+}
+function openChat(){ closeSearch(); note.hidden = true; if (chat.hidden){ chat.hidden = false; if (!log.childElementCount) welcome(); } front("chat"); status(); log.scrollTop = log.scrollHeight; say.focus({preventScroll: true}); }
+function closeChat(){ chat.hidden = true; front("notes"); status(); if (run) tell(); }
+$("notes").addEventListener("pointerdown", () => front("notes")); $("notes").addEventListener("focusin", () => front("notes"));
+chat.addEventListener("pointerdown", () => front("chat")); chat.addEventListener("focusin", () => front("chat"));
+$("t-notes").onclick = () => $("notes").querySelector("textarea").focus({preventScroll: true});
+$("t-chat").onclick = openChat; $("close").onclick = closeChat;
+$("dock").onclick = () => { const on = chat.classList.toggle("docked"); $("dock").setAttribute("aria-pressed", on); const l = on ? "Undock" : "Dock to the right edge"; $("dock").title = l; $("dock").setAttribute("aria-label", l); log.scrollTop = log.scrollHeight; say.focus({preventScroll: true}); };
+function fresh(){ timers.forEach(clearTimeout); timers = []; run = null; queue = []; note.hidden = true; welcome(); status(); }
+$("new").onclick = () => { fresh(); say.focus(); };
+chat.querySelector("form").onsubmit = e => { e.preventDefault(); send(say.value); say.value = ""; };
+
+/* ---- KRunner: the order of its rows is kortex's rule, shortened (asking in kortex.py) ---- */
+const FOUND = [["Applications", "Firefox ESR"], ["Applications", "Dolphin"], ["Applications", "Thunderbird"], ["Applications", "kitty"], ["System Settings", "Wi-Fi & Networking"], ["System Settings", "Display & Monitor"], ["System Settings", "Bluetooth"], ["Files", "Rechnung Stadtwerke Dezember 2026.pdf"], ["Files", "Holiday photos 2026"]];
+const ASKING = new Set("how why what when where who which can could would should is are does did explain help fix write install tell please update clean free delete remove turn connect check find create list add wie warum was wann wo wer kann ist sind bitte hilf zeig finde".split(" "));
+const SPEAKING = new Set("i my me we our it you your is are not need want ich mein meine mir mich wir es ist sind nicht kein will".split(" "));
+function asking(t){ const w = t.toLowerCase().split(/\s+/).map(x => x.replace(/[,.:;!]/g, "")); return !w[0].includes("://") && (t.trim().endsWith("?") || (w.length >= 3 && ASKING.has(w[0])) || (w.length >= 5 && w.some(x => SPEAKING.has(x)))); }
+function sum(t){
+  if (!/^[\d\s.+\-*/()]+$/.test(t) || !/\d\s*[+\-*/]/.test(t)) return null;
+  const k = t.match(/\d+(?:\.\d+)?|[+\-*/()]/g); let i = 0;
+  const atom = () => { if (k[i] === "("){ i++; const v = add2(); i++; return v; } if (k[i] === "-"){ i++; return -atom(); } return parseFloat(k[i++]); };
+  const mul = () => { let v = atom(); while (k[i] === "*" || k[i] === "/") v = k[i++] === "*" ? v * atom() : v / atom(); return v; };
+  const add2 = () => { let v = mul(); while (k[i] === "+" || k[i] === "-") v = k[i++] === "+" ? v + mul() : v - mul(); return v; };
+  const v = add2(); return Number.isFinite(v) ? String(Math.round(v * 1e6) / 1e6) : null;
+}
+let sel = 0, rows = [];
+function search(){
+  const t = q.value.trim(); rows = []; sel = 0;
+  if (t){
+    const s = sum(t); if (s !== null) rows.push(["Calculator", s, "", closeSearch]);
+    const words = t.toLowerCase().split(/\s+/);
+    FOUND.filter(f => words.every(w => f[1].toLowerCase().includes(w))).slice(0, 5).forEach(f => rows.push([f[0], f[1], "", closeSearch]));
+    if (t.length >= 3){ const row = ["kortex", "Ask kortex: " + t, "opens the window", () => { openChat(); if (!run) fresh(); log.replaceChildren(); send(t); }]; if (run) row[3] = () => { openChat(); send(t); }; asking(t) ? rows.unshift(row) : rows.push(row); }
+  }
+  draw();
+}
+function draw(){
+  hits.replaceChildren(...rows.map((r, i) => { const li = el("li"); li.id = "hit" + i; li.setAttribute("role", "option"); li.setAttribute("aria-selected", i === sel); li.append(el("span", "", r[0]), el("b", "", r[1]), el("small", "", i === sel ? "Enter" : r[2])); li.onclick = r[3]; return li; }));
+  rows.length ? q.setAttribute("aria-activedescendant", "hit" + sel) : q.removeAttribute("aria-activedescendant");
+}
+function openSearch(text){ kr.hidden = false; q.value = text || ""; search(); q.focus({preventScroll: true}); }
+function closeSearch(){ kr.hidden = true; }
+q.oninput = search;
+q.onkeydown = e => {
+  if (e.key === "Escape") closeSearch();
+  else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && rows.length){ e.preventDefault(); sel = (sel + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length; draw(); }
+  else if (e.key === "Enter" && rows[sel]){ e.preventDefault(); rows[sel][3](); }
+};
+desk.addEventListener("pointerdown", e => { if (!kr.hidden && !kr.contains(e.target) && !e.target.closest("#start")) closeSearch(); });
+$("start").onclick = () => kr.hidden ? openSearch() : closeSearch();
+
+document.querySelector(".try").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  ({search: () => openSearch(), meta: openChat, sum: () => openSearch("2 + 3 * 4"), wifi: () => openSearch("why is my wifi so slow?"),
+    mode: () => { const r = document.documentElement; r.dataset.mode = r.dataset.mode === "light" ? "dark" : "light"; },
+    reset: () => { fresh(); closeSearch(); chat.classList.remove("docked"); $("dock").setAttribute("aria-pressed", false); chat.hidden = true; status(); front("notes"); }})[b.dataset.try]();
+};
+front("notes");
+</script>
+</body>
+</html>

@@ -32,11 +32,13 @@ kortex ›     ⚠ Changes your network
   question or a request comes first instead: it ends with `?`, or it has three words
   or more and starts with a question word or a request (how, why, what, can, please,
   fix, install, clean, free, delete, turn, connect, check, wie, warum, was, kann,
-  bitte, hilf, installiere and the like), or it has five words or more. With
-  "install" two words are enough ("install photocraft"), since KRunner's own first
-  row for them runs the `install` command. Words that start the names of settings
-  as often as a request (do, set, show, make, change) are not among them. With a
-  conversation going, a second row continues it.
+  bitte, hilf, installiere and the like), or it is a sentence of five words or more
+  ("the fan is loud since this morning"). A sum, a web address, a command with options
+  and most files' names stay searches, however long. With "install" two words are
+  enough ("install photocraft"), since KRunner's own first row for them runs the
+  `install` command. Words that start the names of settings as often as a request (do,
+  set, show, make, change) are not among them. With a conversation going, a second row
+  continues it.
 - **`ai` and a request** asks at once, as in the versions before 0.4.0; `ai` alone
   lists the recent conversations to continue.
 - Nothing reaches the agent before Enter. KRunner keeps its last queries, requests to
