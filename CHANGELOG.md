@@ -17,6 +17,9 @@ What changed in each release of kortex. The format follows
   more comes first only when it is a sentence ("the fan is loud since this morning"),
   and a web address or a command with options never does; "Ask kortex" is below what
   Plasma finds for them, as for any other search.
+- A service connected while opencode is busy reaches the agent once opencode answers,
+  and a request sent meanwhile waits for it. kortex gave up on it until opencode's
+  configuration changed again or its server restarted.
 
 ## [0.13.0] - 2026-12-18
 

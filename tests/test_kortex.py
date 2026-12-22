@@ -1883,6 +1883,14 @@ class Services(unittest.TestCase):
         self.oc.add_services()  # once per change of the file
         self.assertEqual(self.calls, [])
 
+    def test_a_busy_opencode_gets_the_server_once_it_answers(self):
+        linear = {"type": "remote", "url": "https://mcp.linear.app/mcp"}
+        self.write({"linear": linear})
+        with mock.patch.object(self.oc, "request", side_effect=kortex.Busy("busy")), self.assertRaises(kortex.Busy):
+            self.oc.add_services()
+        self.oc.add_services()  # it was given up on until the file changed again
+        self.assertEqual(self.calls[-1], ("POST", "/mcp", {"name": "linear", "config": linear}))
+
     def test_secrets_are_filled_in_as_opencode_fills_them(self):
         # patina's GitHub and Nextcloud presets name a token file; POST /mcp takes the
         # config as it is, so a placeholder sent unfilled reached the server literally.
