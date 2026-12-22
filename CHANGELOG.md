@@ -7,6 +7,8 @@ What changed in each release of kortex. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-22
+
 ### Added
 
 - A window for the conversation, where `python3-pyqt6` is installed. Asking in KRunner
@@ -25,6 +27,10 @@ What changed in each release of kortex. The format follows
 
 - With the window, Meta+A goes on with a conversation for 15 minutes after its last
   word, and begins a new one after that.
+
+### Fixed
+
+- kortex no longer stands still for 20 seconds when no notification service answers.
 
 ## [0.13.1] - 2026-12-22
 
