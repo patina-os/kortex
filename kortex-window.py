@@ -13,6 +13,7 @@ and icons from the desktop.
 import configparser
 import contextlib
 import hashlib
+import html
 import io
 import json
 import os
@@ -33,6 +34,7 @@ from PyQt6.QtGui import (
     QFontDatabase,
     QFontMetricsF,
     QIcon,
+    QImage,
     QKeySequence,
     QPainter,
     QPalette,
@@ -73,6 +75,7 @@ BAR = 10  # the scroll bar's width; the column's margin gives it the room, so no
 SIZE = QSize(620, 640)  # a new window's
 KEEP = 10 * 60  # seconds a closed window keeps what was typed before its program ends
 BAR_COLORS = "KDE_COLOR_SCHEME_PATH"  # where Plasma's Qt plugin finds a colour scheme for the title bar
+LONG_WORD = 30  # characters of a word a narrow window may have no room for, a path say
 HOLD = 600  # ms before a card that appears takes a click, which was meant for what was there
 
 # Plasma lets no program place or raise its own window on Wayland; a script of KWin's may.
@@ -282,23 +285,47 @@ def later(widget, ms, does):
     timer.start()
 
 
+def tip(widget, text):
+    """Plain words as a tooltip: Qt reads one that looks like markup as such, and loads the
+    files its pictures name."""
+    widget.setToolTip(f"<qt>{html.escape(text)}</qt>" if text else "")
+
+
 def words(text, name="", wrap=True):
     """Plain words, selectable; never read as markup."""
-    label = QLabel(text)
-    label.setTextFormat(Qt.TextFormat.PlainText)
-    label.setWordWrap(wrap)
-    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    if wrap and any(len(word) > LONG_WORD for word in text.split()):
+        # a label breaks no word: a long path made the whole conversation wider than the
+        # window, and a card's buttons were cut off with it
+        label = Prose(text, plain=True)
+    else:
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(wrap)
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     if name:
         label.setObjectName(name)
     return label
 
 
-class Prose(QTextBrowser):
-    """A stretch of the agent's Markdown, as high as it is. It loads nothing: no picture
-    and no file a model may name; a link opens in the browser, and only a web or mail one."""
+class Sealed(QTextDocument):
+    """A document that loads nothing. Where its view has no answer Qt reads the file a
+    picture names itself, any file, so every picture is an empty one."""
 
-    def __init__(self, text):
+    def loadResource(self, _kind, _url):
+        empty = QImage(1, 1, QImage.Format.Format_ARGB32)
+        empty.fill(0)
+        return empty
+
+
+class Prose(QTextBrowser):
+    """A stretch of the agent's Markdown, or of `plain` words, as high as it is. It loads
+    nothing: no picture and no file a model may name; a link opens in the browser, and
+    only a web or mail one."""
+
+    def __init__(self, text, plain=False):
         super().__init__()
+        self.plain = plain
+        self.setDocument(Sealed(self))
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -308,7 +335,7 @@ class Prose(QTextBrowser):
         self.setStyleSheet("background: transparent;")
         self.document().setDocumentMargin(0)
         self.anchorClicked.connect(self.follow)
-        self.highlighted.connect(lambda url: self.setToolTip(url.toString()))
+        self.highlighted.connect(lambda url: tip(self, url.toString()))
         self.set(text)
 
     def loadResource(self, _kind, _url):
@@ -322,9 +349,12 @@ class Prose(QTextBrowser):
         event.ignore()  # the conversation scrolls, not a part of it
 
     def set(self, text):
-        self.source = text
         doc = self.document()
         doc.setDefaultFont(QApplication.font())
+        if self.plain:
+            doc.setPlainText(text)
+            self.fit()
+            return
         doc.setIndentWidth(26)  # of a list
         doc.setMarkdown(text, QTextDocument.MarkdownFeature.MarkdownDialectGitHub
                         | QTextDocument.MarkdownFeature.MarkdownNoHTML)
@@ -416,11 +446,10 @@ class Code(QFrame):
     def __init__(self, text, wrap=False, diff=False, most=0):
         super().__init__()
         self.setObjectName("code")
-        self.text = text
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 7, 6, 7)
         row.setSpacing(4)
-        view = self.view = QPlainTextEdit(text)
+        view = self.view = QPlainTextEdit()
         view.setReadOnly(True)
         view.setFrameShape(QFrame.Shape.NoFrame)
         view.setStyleSheet("background: transparent;")
@@ -431,21 +460,27 @@ class Code(QFrame):
         view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded if most
                                         else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.most = most
-        if diff:
-            self.color_changes()
         row.addWidget(view, 1)
         copy = icon_button("edit-copy", "Copy", lambda: self.copy(copy))
         row.addWidget(copy, 0, Qt.AlignmentFlag.AlignTop)
         view.viewport().installEventFilter(self)
+        self.set(text)
+        if diff:
+            self.color_changes()
+
+    def set(self, text):
+        self.text = text
+        self.view.setPlainText(text)
         self.fit()
 
     def color_changes(self):
+        """The lines a change adds and takes away, as kortex says them (`changed_lines`)."""
         block = self.view.document().begin().next()  # the file's path is the first line
         while block.isValid():
-            mark = block.text()[:1]
-            if mark in "+-" and mark:
+            color = {"adds:": LOOK.good, "removes:": LOOK.wrong}.get(block.text().partition(" ")[0])
+            if color:
                 form = QTextCharFormat()
-                form.setForeground(LOOK.good if mark == "+" else LOOK.wrong)
+                form.setForeground(color)
                 cursor = QTextCursor(block)
                 cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
                 cursor.mergeCharFormat(form)
@@ -540,7 +575,7 @@ class Flow(QLayout):
         size = QSize()
         for item in self.items:
             size = size.expandedTo(item.minimumSize())
-        return size
+        return QSize(0, size.height())  # `place` narrows a button wider than the window
 
     def place(self, rect, move):
         x, y, high = rect.x(), rect.y(), 0
@@ -605,7 +640,7 @@ class Elided(QLabel):
     def cut(self):
         shown = self.fontMetrics().elidedText(self.whole, Qt.TextElideMode.ElideRight, self.width())
         super().setText(shown)
-        self.setToolTip(self.whole if shown != self.whole else "")
+        tip(self, self.whole if shown != self.whole else "")
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -637,7 +672,7 @@ class Block(QWidget):
         for i, (match_id, text, covers) in enumerate(choices):
             button = QPushButton(text.replace("&", "&&"))
             button.setObjectName("go" if i == 0 and self.main else "")
-            button.setToolTip(covers)
+            tip(button, covers or text)
             button.setAutoDefault(True)  # Enter presses the one that has the keyboard
             button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             button.clicked.connect(lambda _=False, m=match_id: self.pressed(m))
@@ -648,6 +683,8 @@ class Block(QWidget):
     main = False  # its first button is the one it is there for
 
     def pressed(self, match_id):
+        self.setEnabled(False)  # for a moment: a double click would ask twice
+        later(self, HOLD, lambda: self.setEnabled(True))
         self.press(match_id)
 
 
@@ -679,7 +716,9 @@ class You(Block):
         self.label.setFixedWidth(max(20, min(self.wide, self.width() * 5 // 6 - 26)))
 
 
-FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})[^\n]*\n(.*?)(?:^ {0,3}\2[`~]*[ \t]*$\n?|\Z)", re.MULTILINE | re.DOTALL)
+# What follows a fence of backticks on its line holds none ("```ls``` lists" is no block);
+# possessive, since a line of many thousand backticks took minutes otherwise
+FENCE = re.compile(r"^( {0,3})(`{3,}+(?=[^`\n]*+\n)|~{3,}+)[^\n]*+\n(.*?)(?:^ {0,3}\2[`~]*[ \t]*$\n?|\Z)", re.MULTILINE | re.DOTALL)
 
 
 def pieces(text):
@@ -701,6 +740,8 @@ class Say(Block):
 
     def update(self, data):
         """The answer as it grows: only the pieces that changed are drawn."""
+        if self.parts and data == self.data:
+            return True
         self.data = data
         now = pieces(data["text"])
         for i, (kind, text) in enumerate(now):
@@ -708,7 +749,7 @@ class Say(Block):
                 was, before, widget = self.parts[i]
                 if (was, before) == (kind, text):
                     continue
-                if was == kind == "prose":
+                if was == kind:
                     widget.set(text)
                     self.parts[i] = (kind, text, widget)
                     continue
@@ -736,6 +777,7 @@ class Steps(Block):
         self.fold.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.fold.setIconSize(QSize(12, 12))
         self.fold.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.fold.setMinimumWidth(40)  # narrower than its words: cut, not the window widened
         self.fold.clicked.connect(self.toggle)
         self.box.addWidget(self.fold)
         self.list = None
@@ -813,6 +855,10 @@ class Card(Block):
         holder.setEnabled(False)
         later(holder, HOLD, lambda: holder.setEnabled(True))
 
+    def update(self, data):
+        # one that was answered and comes back asks again (kortex or the agent did not take it)
+        return data == self.data and self.card.isEnabled()
+
     def pressed(self, match_id):
         self.card.setEnabled(False)  # answered once
         self.press(match_id)
@@ -846,8 +892,8 @@ class Question(Card):
         self.frame("question")
         self.box.addWidget(words(self.data["text"], "asked"))
         for c in self.data["choices"]:
-            if c["covers"]:
-                self.box.addWidget(words(f"{c['text']}: {c['covers']}", "muted"))
+            if c["covers"] or len(c["text"]) > 2 * LONG_WORD:  # its button may be too narrow for it
+                self.box.addWidget(words(f"{c['text']}: {c['covers']}" if c["covers"] else c["text"], "muted"))
         self.answers([(c["id"], c["text"], c["covers"]) for c in self.data["choices"]])
         self.box.addWidget(words("Or type your answer below.", "muted"))
 
@@ -1118,8 +1164,9 @@ class Window(QWidget):
     def failed(self, method, args, error):
         """kortex did not take a call: what was typed comes back to the field."""
         log(f"{method}: {error}")
-        if method == "Say" and not self.field.edit.toPlainText():
-            self.field.edit.setPlainText(args[0])
+        if method == "Say":  # before what was typed since
+            self.field.edit.setPlainText("\n".join(filter(None, (args[0], self.field.edit.toPlainText()))))
+            self.field.edit.moveCursor(QTextCursor.MoveOperation.End)
         self.show_talk(dict(self.talk, sending=False, live=None, examples=[], blocks=[
             b for b in self.talk["blocks"] if b.get("text") != LOST] + [
             {"kind": "note", "text": LOST, "tone": "error", "actions": []}]))
@@ -1128,6 +1175,7 @@ class Window(QWidget):
         """Draw the conversation: a block that only grew is changed in place, the first
         that is another one and all after it are drawn anew."""
         moved = talk["session"] != self.talk.get("session") and self.talk.get("session")
+        listed = talk["recent"] != self.talk.get("recent")
         self.talk = talk
         self.title.setText(talk["title"] or "New conversation")
         self.detail.setText(talk["agent"])
@@ -1158,7 +1206,7 @@ class Window(QWidget):
             else "Ask, or say what to do" if not talk["blocks"] else "Reply")
         self.field.edit.viewport().update()  # Qt repaints the cursor's place alone
         self.rest.setVisible(talk["rest"])
-        if self.recent_menu.isVisible():
+        if listed and self.recent_menu.isVisible():  # not with each word: it would lose what is picked in it
             self.fill_recent()
         self.new_button.setEnabled(not talk["sending"])
         self.recent_button.setEnabled(not talk["sending"])
@@ -1220,7 +1268,7 @@ class Window(QWidget):
             menu.addAction("Loading…" if found is None else "No conversations yet").setEnabled(False)
             return
         for s in found:
-            title = self.fontMetrics().elidedText(s["title"], Qt.TextElideMode.ElideRight, MENU - 120).replace("&", "&&")
+            title = self.fontMetrics().elidedText(" ".join(s["title"].split()), Qt.TextElideMode.ElideRight, MENU - 120).replace("&", "&&")
             action = menu.addAction(f"{title}\t{ago(s['at'])}")
             if s["id"] == self.talk["session"]:
                 bold = action.font()
@@ -1392,7 +1440,7 @@ class Examples(Block):
             chip.setObjectName("chip")
             chip.setAutoDefault(True)
             chip.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            chip.clicked.connect(lambda _=False, e=example: self.press("ask\x1f" + e))
+            chip.clicked.connect(lambda _=False, e=example: self.pressed("ask\x1f" + e))
             self.box.addWidget(chip, 0, Qt.AlignmentFlag.AlignLeft)
 
 

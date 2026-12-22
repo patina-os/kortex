@@ -292,6 +292,17 @@ class NoKey(unittest.TestCase):
         self.assertIsNone(self.server(model="custom/qwen")[0].not_ready())
         self.assertIsNone(self.server(model="")[0].not_ready())  # no model set: opencode picks one
 
+    def test_the_list_of_providers_is_read_once(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, XDG_CACHE_HOME=folder), \
+                mock.patch.object(kortex, "provider_name", side_effect=lambda p: p):
+            cache = Path(folder) / "opencode" / "models.json"
+            self.assertEqual(kortex.known_provider_name("mistral"), "mistral")
+            cache.parent.mkdir()
+            cache.write_text('{"mistral": {"name": "Mistral"}}')
+            self.assertEqual(kortex.known_provider_name("mistral"), "Mistral")  # there since
+            with mock.patch.object(Path, "read_text", side_effect=AssertionError):
+                self.assertEqual(kortex.known_provider_name("mistral"), "Mistral")
+
     def test_an_opencode_without_the_endpoints_is_not_held_up(self):
         oc = kortex.Opencode("http://127.0.0.1:1", "secret")
         error = kortex.AgentError("opencode did not take the request (HTTP 404)")

@@ -6,6 +6,7 @@ installed."""
 import importlib.util
 import json
 import os
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -118,6 +119,61 @@ class Does(unittest.TestCase):
         k.say("use 12 instead")
         self.assertEqual(did, [("per_1", "reject"), ("ses_1", "use 12 instead")])
 
+    def test_the_step_it_takes_the_place_of_is_told_of_no_more(self):
+        k, oc, desk, _clock = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
+        k.window = "open"
+        k.tick()
+        oc.reply = lambda request, reply: setattr(oc, "state", ("idle", ""))
+        k.say("use 12 instead")
+        k.refresh()  # a fetch begun before the no
+        self.assertEqual((desk.dismissed, k.current()["permissions"]), ([1], []))
+
+    def test_a_no_that_was_not_sent_asks_again(self):
+        k, oc, *_ = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
+        oc.fail = "gone"
+        k.say("use 12 instead")
+        oc.fail = None
+        k.refresh()
+        self.assertEqual(kinds(k.talk())[-1], "ask")
+
+    def test_typed_over_a_step_kortex_cannot_show_answers_nothing(self):
+        k, oc, *_ = started(user("a"), assistant(), status="busy")
+        k.current()["permissions"] = [kortex.UNREADABLE]
+        k.say("go on")
+        self.assertEqual((oc.replies, oc.asked), ([], [("ses_1", "go on")]))
+
+    def test_a_request_goes_where_it_was_made(self):
+        k, oc, _desk, clock = started(user("a"), assistant(text("One.")))
+        jobs = []
+        k.background = lambda work, then: jobs.append((work, then))
+        k.say("b")
+        k.switch("ses_2")  # a notification's Show, before the request is sent
+        for job in jobs:
+            kortex.at_once(*job)
+        self.assertEqual(oc.asked, [("ses_1", "b")])
+        self.assertEqual((k.session, k.waiting, k.earlier), ("ses_2", "", {"ses_1": ("b", clock.t)}))
+
+    def test_an_error_stays_in_its_conversation(self):
+        k, oc, *_ = started(user("a"), assistant(text("One.")))
+        oc.fail = "gone"
+        k.say("b")
+        self.assertIn("Not sent: gone", [b["text"] for b in k.talk()["blocks"]])
+        oc.fail = None
+        k.press("session" + SEP + "ses_2")
+        self.assertNotIn("Not sent: gone", [b.get("text") for b in k.talk()["blocks"]])
+
+    def test_try_again_asks_a_stopped_server(self):
+        k, oc, *_ = started(user("a"), assistant(text("One.")))
+        k.state, k.unreachable, oc.gone = None, "opencode did not start", True
+        k.press("problem")
+        self.assertIsNotNone(k.current())
+
+    def test_a_list_that_did_not_come_says_why(self):
+        k, oc, *_ = started(user("a"), assistant(text("One.")))
+        oc.fail = "gone"
+        k.list_recent()
+        self.assertEqual(k.talk()["blocks"][-1]["text"], "gone")
+
     def test_typed_while_the_agent_asks_is_the_answer(self):
         asked = {"id": "q1", "index": 0, "of": 1, "question": "Which?", "options": ["A"], "about": [""]}
         k, oc, *_ = started(user("a"), assistant(), status="busy", questions=[asked])
@@ -167,6 +223,22 @@ class Opens(unittest.TestCase):
             asked = [n for n in desk.notes if "Working" not in n[0]]
             self.assertEqual(min(len(asked), 1), notes, (window, desk.notes))
 
+    def test_a_step_seen_and_left_is_told_of(self):
+        k, _oc, desk, _clock = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
+        k.tick()
+        self.assertEqual(desk.notes, [])
+        k.window_is("closed")
+        k.tick()
+        k.window_is("hidden")
+        k.tick()
+        self.assertEqual(len([n for n in desk.notes if "asks first" in n[0]]), 1)
+
+    def test_the_end_reaches_the_window_beside_krunner(self):
+        k, _oc, desk, _clock = started(user("a"), assistant(text("One.")))
+        k.request, k.asked_at, k.shown = "a", k.now(), "kortex ›"
+        k.tick()
+        self.assertIsNone(desk.talks[-1]["live"])
+
     def test_off_by_choice_or_without_qt(self):
         with mock.patch.dict(os.environ, KORTEX_WINDOW="off"):
             self.assertFalse(kortex.window_on())
@@ -189,12 +261,18 @@ class Drawn(unittest.TestCase):
     def window(self, talk):
         calls = []
         window = self.w.Window(lambda *a: calls.append(a), lambda script: None)
-        self.addCleanup(window.deleteLater)
+        self.addCleanup(self.delete, window)
         window.show()
         window.activateWindow()
         window.show_talk(talk)
         self.pump()
         return window, calls
+
+    def delete(self, widget):
+        """Now: without the program's event loop, Qt leaves a `deleteLater` for ever, with
+        the widget's timers running into the next test."""
+        widget.deleteLater()
+        self.app.sendPostedEvents(widget, self.w.QEvent.Type.DeferredDelete.value)
 
     def pump(self, seconds=0.05):
         end = time.monotonic() + seconds
@@ -240,7 +318,82 @@ class Drawn(unittest.TestCase):
         self.assertEqual([u.toString() for u in opened], ["https://example.org"])
         self.assertIsNone(prose.loadResource(2, None))
 
+    def test_a_picture_reads_no_file(self):
+        from PyQt6.QtGui import QPixmap
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "x.png"
+            picture = QPixmap(300, 200)
+            picture.fill()
+            self.assertTrue(picture.save(str(path)))
+            for name in (path, path.as_uri()):
+                prose = self.w.Prose(f"![x]({name})")
+                self.addCleanup(self.delete, prose)
+                prose.show()
+                self.pump()
+                self.assertLess(prose.height(), 100)
+
+    def test_tooltips_are_plain_words(self):
+        asked = {"id": "q1", "index": 0, "of": 1, "question": "Which?", "options": ["A"], "about": ["<img src='/x'>"]}
+        k, *_ = started(user("a"), assistant(), status="busy", questions=[asked])
+        window, _calls = self.window(k.talk())
+        button = window.blocks[-1].findChild(self.w.QPushButton)
+        self.assertEqual(button.toolTip(), "<qt>&lt;img src=&#x27;/x&#x27;&gt;</qt>")
+
+    def test_long_words_do_not_widen_the_conversation(self):
+        path = "/very" + "long" * 60
+        note = {"kind": "note", "text": path, "tone": "info", "actions": [["a", path]]}
+        steps = {"kind": "steps", "steps": [{"name": path, "detail": "", "how": "", "output": ""}]}
+        window, _calls = self.window(dict(started()[0].talk(), blocks=[{"kind": "you", "text": path}, note, steps]))
+        window.resize(400, 500)
+        self.pump()
+        self.assertEqual(window.log.widget().width(), window.log.viewport().width())
+
+    def test_a_double_click_asks_once(self):
+        window, calls = self.window(new()[0].talk())
+        chip = window.blocks[0].findChild(self.w.QPushButton)
+        chip.click()
+        chip.click()
+        self.assertEqual(len([c for c in calls if c[0] == "Press"]), 1)
+
+    def test_a_card_whose_answer_was_lost_can_be_answered_again(self):
+        k, *_ = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
+        window, calls = self.window(k.talk())
+        self.pump(self.w.HOLD / 1000 + 0.2)
+        window.blocks[-1].pressed("allow" + SEP + "per_1")
+        window.failed("Press", ("allow" + SEP + "per_1", ""), "gone")
+        window.show_talk(k.talk())
+        self.pump(self.w.HOLD / 1000 + 0.2)
+        window.blocks[-1].findChild(self.w.QPushButton).click()
+        self.assertEqual(calls.count(("Press", "allow" + SEP + "per_1", "")), 2)
+
+    def test_a_message_not_taken_comes_back_before_what_was_typed_since(self):
+        window, _calls = self.window(new()[0].talk())
+        window.field.edit.setPlainText("and this")
+        window.failed("Say", ("do that",), "gone")
+        self.assertEqual(window.field.edit.toPlainText(), "do that\nand this")
+
+    def test_code_that_streams_stays_the_same_widget(self):
+        say = self.w.Say({"kind": "say", "text": "```\na"}, None)
+        self.addCleanup(self.delete, say)
+        code = say.parts[0][2]
+        say.update({"kind": "say", "text": "```\na\nb"})
+        self.assertIs(say.parts[0][2], code)
+        self.assertEqual((code.text, code.view.toPlainText()), ("a\nb", "a\nb"))
+
+    def test_a_change_is_coloured(self):
+        code = self.w.Code("/etc/x\nadds: a\nremoves: b", diff=True)
+        self.addCleanup(self.delete, code)
+        block, colors = code.view.document().begin(), []
+        while block.isValid():
+            colors.append(block.begin().fragment().charFormat().foreground().color().name())
+            block = block.next()
+        self.assertEqual(colors[1:], [self.w.LOOK.good.name(), self.w.LOOK.wrong.name()])
+
     def test_code_blocks(self):
+        self.assertEqual(self.w.pieces("```ls``` lists\n\nb"), [("prose", "```ls``` lists\n\nb")])
+        began = time.monotonic()
+        self.w.pieces("`" * 20000)
+        self.assertLess(time.monotonic() - began, 1)
         self.assertEqual(self.w.pieces("a\n```py\nx\n```\nb"), [("prose", "a"), ("code", "x"), ("prose", "b")])
         self.assertEqual(self.w.pieces("a\n```\nstill open"), [("prose", "a"), ("code", "still open")])
 

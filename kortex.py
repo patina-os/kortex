@@ -22,6 +22,7 @@ a quiet quarter of an hour.
 
 import base64
 import configparser
+import functools
 import html
 import http.client
 import importlib.util
@@ -697,6 +698,16 @@ def opencode_auth():
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "opencode" / "auth.json"
 
 
+@functools.lru_cache(maxsize=8)
+def listed_provider_name(cache, _changed, provider):
+    """A provider's name in opencode's copy of models.dev: megabytes, which the window
+    asks with every look at the conversation, so it is read once per change of the file."""
+    try:
+        return str(json.loads(cache.read_text())[provider]["name"]) or provider
+    except (OSError, ValueError, LookupError, TypeError):
+        return provider
+
+
 def known_provider_name(provider):
     """A provider's name for the palette: from opencode's settings ("Your own ·
     api.example.eu"), else from its copy of the providers it knows (models.dev, "Mistral"),
@@ -705,10 +716,7 @@ def known_provider_name(provider):
     if name != provider:
         return name
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "opencode" / "models.json"
-    try:
-        return str(json.loads(cache.read_text())[provider]["name"]) or provider
-    except (OSError, ValueError, LookupError, TypeError):
-        return provider
+    return listed_provider_name(cache, mtime(cache), provider)
 
 
 def hermes_config():
@@ -2856,7 +2864,6 @@ class Kortex:
         self.ran = []  # what ran on that yes, without a row of its own, for the answer to say
         self.asks = {}  # the notification that asks, by the step's request id or the question's (id, index)
         self.quiet_at = None  # when the agent's server said last that nothing of it works
-        self.instead = None  # the step that asks, when the next request is to take its place
         self.window = "closed"  # kortex's window: closed, hidden (minimised), open (behind others) or front
         self.in_window = False  # what runs now was pressed in the window: nothing is to be opened for it
         self.told_window = None  # what the window was told last
@@ -3239,12 +3246,18 @@ class Kortex:
             self.ran.append(what)
             self.reply(state, p["id"], "allow-once")
 
-    def reply(self, state, request, action):
-        """Answer a step that asks, and take it from what is shown and told of."""
+    def settle(self, state, request):
+        """Take a step that has its answer from what is shown and told of."""
         self.replied.add(request)
         self.waits_since.clear()  # an answer: things move again, and are waited for anew
         if state:  # answered: KRunner shows it again without it
             state["permissions"] = [p for p in state["permissions"] if p["id"] != request]
+        if request in self.asks:  # the notification that asked for it has its answer
+            self.desktop.dismiss(self.asks.pop(request))
+
+    def reply(self, state, request, action):
+        """Answer a step that asks."""
+        self.settle(state, request)
 
         def answered(_result, error):
             if error:  # not answered: the row comes back with the next fetch, to answer again
@@ -3252,8 +3265,6 @@ class Kortex:
             self.failed(None, error, "Not answered")
 
         self.work(lambda: self.agent.reply(request, REPLIES[action]), answered)
-        if request in self.asks:  # the notification that asked for it has its answer
-            self.desktop.dismiss(self.asks.pop(request))
 
     def answer_step(self, request, action):
         """The user's answer to a step that asks: allow-once, allow-always (only where
@@ -3276,13 +3287,13 @@ class Kortex:
         if action in REPLIES:
             self.reply(state, request, action)
 
-    def deny_first(self, request):
+    def deny_first(self, session, request):
         """In the background, before a request that takes a step's place: say no to the
         step, and wait until the agent ended its turn. opencode leaves a request that
         reaches it before that unanswered."""
         self.agent.reply(request, REPLIES["deny"])
         for _ in range(50):
-            if self.agent.status(self.session)[0] == "idle":
+            if self.agent.status(session)[0] == "idle":
                 return
             time.sleep(0.1)
 
@@ -3312,13 +3323,18 @@ class Kortex:
         answer was picked already and waits for the others."""
         return [q for q in questions if q["index"] not in self.answers.get(q["id"], {})]
 
-    def run(self, match_id, action, menu=False):
+    def run(self, match_id, action, menu=False, instead=None):
+        """What Enter on a match does. `instead`: the step that asks whose place a
+        request takes."""
         kind, _, arg = match_id.partition(SEP)
         self.last_activity = self.now()
         if kind in ("ask", "continue"):
             if kind == "ask" and self.asked_at is not None and self.session and not self.waiting:
                 # a new conversation: the request of this one is followed on in the background
                 self.earlier[self.session] = (self.request, self.asked_at)
+            # where a follow-up goes, whatever is opened before it is sent; None while a
+            # request before it may still begin that conversation
+            into = self.session if kind == "continue" and not self.waiting else None
             self.problem = ""
             self.waiting = arg
             self.rest, self.ran = None, []  # a yes for the rest was for the request before
@@ -3327,7 +3343,6 @@ class Kortex:
             self.put_off, self.retrying_since = False, None
             self.sends += 1
             mine, at = self.sends, self.asked_at
-            instead, self.instead = self.instead, None
             if kind == "ask":
                 self.last_new = mine
             log(f"asking {self.agent.title}" + (" in the conversation" if kind == "continue" else ""))
@@ -3338,18 +3353,23 @@ class Kortex:
                 reason = until_free(self.agent.not_ready) if hasattr(self.agent, "not_ready") else None
                 if reason:
                     raise NotReady(reason)
-                if kind == "ask" or not self.session:
-                    self.session = self.agent.new_session(head(arg, 60))
+                session = into
+                if not session:
+                    if kind == "ask" or not self.session:
+                        self.session = self.agent.new_session(head(arg, 60))
+                    session = self.session
                 if instead:
-                    self.deny_first(instead)
+                    self.deny_first(session, instead)
                 try:
                     until_free(self.agent.add_services)
                 except Busy as e:
                     log(f"a connected service may be missing from this request: {e}")
-                self.agent.ask(self.session, arg)
-                return self.session
+                self.agent.ask(session, arg)
+                return session
 
             def sent(session, error):
+                if error:  # the step was not answered: it asks again
+                    self.replied.discard(instead)
                 if mine != self.sends:
                     # Another request was made before this one reached the agent: once it
                     # has a conversation that a later request left, it is followed there
@@ -3358,7 +3378,11 @@ class Kortex:
                         self.earlier[session] = (arg, at)
                     return
                 self.waiting = ""
+                if not error and session != self.session:
+                    self.earlier[session] = (arg, at)  # another conversation was opened meanwhile
+                    return
                 if not error:
+                    self.request, self.asked_at = arg, at  # which a switch meanwhile forgot
                     # What is known of the conversation is from before this request: a
                     # follow-up that repeats the last request would read as replied to.
                     self.state = None
@@ -3460,6 +3484,8 @@ class Kortex:
         came = state == "front" and self.window != "front"
         self.window = state
         self.last_activity = self.now()
+        if state in ("closed", "hidden"):  # what asked before the user's eyes, and has no answer, asks in a notification
+            self.notified &= self.asks.keys()
         if state == "closed":
             self.told_window = None
             return
@@ -3476,24 +3502,27 @@ class Kortex:
             return
         state = self.current() or {}
         asked = state.get("questions") or []
-        if state.get("permissions") and not self.waiting:
-            self.instead = state["permissions"][0]["id"]
-            self.press("continue" + SEP + text)
+        step = next((p["id"] for p in state.get("permissions", []) if p["id"] != UNREADABLE["id"]), None)
+        if step and not self.waiting:
+            self.settle(state, step)
+            self.press("continue" + SEP + text, instead=step)
         elif asked and not self.waiting:
             self.press(SEP.join(("option", asked[0]["id"], str(asked[0]["index"]), text)))
         else:
             self.press(("continue" if self.session else "ask") + SEP + text)
 
-    def press(self, match_id, action=""):
+    def press(self, match_id, action="", instead=None):
         """Something pressed in the window, by its match id: what Enter on that row does in
         the palette, with nothing opened after it, since the window is."""
         self.in_window = True
         try:
-            self.run(match_id, action)
+            self.run(match_id, action, instead=instead)
         finally:
             self.in_window = False
         if match_id.startswith("session" + SEP):
-            self.refresh()
+            self.problem = ""  # it was the other conversation's
+        if match_id == "problem" or match_id.startswith("session" + SEP):
+            self.refresh()  # as KRunner's next question does; it starts a stopped server too
         self.tell_window()
 
     def stop(self):
@@ -3515,7 +3544,8 @@ class Kortex:
 
     def list_recent(self):
         """The conversations for the window's list, which shows them once they are here."""
-        def listed(found, _error):
+        def listed(found, error):
+            self.unreachable = str(error) if error else ""
             if found is not None:
                 self.recent = found
 
@@ -3983,6 +4013,7 @@ class Kortex:
                 # user typed or emptied the field meanwhile.
                 self.desktop.query(q, lambda: self.heard == heard)
             self.follow()
+            self.tell_window()
             return
         self.follow()
         self.tell_window()
