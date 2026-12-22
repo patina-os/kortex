@@ -7,6 +7,25 @@ What changed in each release of kortex. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A window for the conversation, where `python3-pyqt6` is installed. Asking in KRunner
+  or the start menu, Meta+A and a notification's Show open it. It shows every turn, the
+  agent's Markdown with tables and code to copy, its steps folded into a line, and a
+  step that asks as a card with what it would do. It stays open when you click elsewhere
+  and docks to the right edge (Ctrl+Shift+D). The keyboard stays in the text field, so
+  Enter never allows a step. Its colours are the desktop's, and its title bar has the
+  window's own background.
+- What you type while a step asks is what to do in its place: a no to the step, then
+  your request.
+- `~/.config/kortex/window` with `off` in it keeps the conversation in KRunner, as does
+  a desktop without PyQt6.
+
+### Changed
+
+- With the window, Meta+A goes on with a conversation for 15 minutes after its last
+  word, and begins a new one after that.
+
 ## [0.13.1] - 2026-12-22
 
 ### Fixed

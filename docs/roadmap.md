@@ -29,8 +29,10 @@ checklist for them.
   KRunner (0.9.0) and to keep the others on record. What would reopen it: users who
   hold sessions of many turns, for which the palette shows only the last answer, or a
   KRunner release that breaks the refresh kortex depends on. Taken up again in December
-  2026 with a mock of a window of kortex's own
-  ([design/chat-window.html](design/chat-window.html)); not decided.
+  2026, and decided for a window of kortex's own, with KRunner as the place to ask
+  ([design/](design/)). To see on a real desktop with
+  [the desktop run](desktop-run.md): that Meta+A and a notification bring it to the
+  front with the keyboard.
 - **The 0.9.0 palette on a real desktop.** The answer rows, their order under the row
   that asks, the notification's buttons and its closing were tested against fakes
   only. patina's desktop workflow has since shown the rows in their order in a real

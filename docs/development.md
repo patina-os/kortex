@@ -4,7 +4,7 @@
 
 ```sh
 python3 -m unittest discover -s tests                        # what kortex shows and does, agents faked
-pipx run ruff check kortex.py tests/                         # lint
+pipx run ruff check kortex.py kortex-window.py tests/                         # lint
 KORTEX_OPENCODE=$(command -v opencode) python3 tests/e2e.py  # end to end, a real opencode serve
 python3 tests/e2e.py hermes                                  # the same, a real Hermes gateway
 ```

@@ -226,7 +226,22 @@ what it counts as dangerous.
 - [ ] back to opencode (`patina ai on opencode`): the next request is answered by
   opencode, and the hint says so
 
-## 11. Installing and removing it
+## 11. The window
+
+With `python3-pyqt6` installed; the sections above are for KRunner alone
+(`echo off > ~/.config/kortex/window`, and `rm` it for this one).
+
+- [ ] Meta+A opens the window in the middle, and you can type at once
+- [ ] with another window in front, Meta+A brings it back with the keyboard in it; the
+  same from minimised, and from a notification's Show
+- [ ] a click elsewhere leaves it open; Dock puts it at the right edge above the others,
+  and again puts it back
+- [ ] a step that asks: Enter and Space in the text field allow nothing; a click on
+  Allow this once does; typing something else denies it and asks that
+- [ ] `patina theme mode light` and `dark`: the window follows, its title bar with it
+- [ ] close it while the agent works: a notification brings the answer
+
+## 12. Installing and removing it
 
 On a desktop without patina, or after the run on a copy of the machine.
 
@@ -239,11 +254,11 @@ On a desktop without patina, or after the run on a copy of the machine.
   find ~/.config ~/.local -iname '*kortex*'
   ```
 
-  Expected: `~/.config/kortex` with `password`, and `agent` and `handover` if they
-  were set. Anything else goes into the report
+  Expected: `~/.config/kortex` with `password`, and `agent`, `handover` and `window` if
+  they were set. Anything else goes into the report
 - [ ] `./install.sh` again: it works as before, with the same password file
 
-## 12. After the run
+## 13. After the run
 
 - [ ] remove the test files: `rm -f ~/kortex-test*; rm -rf ~/kortex-test-dir`
 - [ ] `~/.config/kortex/handover` is as you want it
@@ -251,5 +266,5 @@ On a desktop without patina, or after the run on a copy of the machine.
   saw, and the log lines around it
 - [ ] the [roadmap](roadmap.md)'s open items this run covers are ticked: the answers
   from a local and a cloud model (section 9), the panel on Wayland (section 8),
-  installing and removing (section 11), and the 0.9.0 palette on a real desktop
+  installing and removing (section 12), and the 0.9.0 palette on a real desktop
   (sections 3 to 7)

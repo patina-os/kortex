@@ -22,6 +22,9 @@ sudo apt install python3-dbus python3-gi                  # Debian, Ubuntu, KDE 
 sudo dnf install python3-dbus python3-gobject             # Fedora
 sudo zypper install python3-dbus-python python3-gobject   # openSUSE
 sudo pacman -S python-dbus python-gobject                 # Arch, Manjaro, CachyOS
+
+# optional, for the window of its own; without it the conversation stays in KRunner
+sudo apt install python3-pyqt6                            # Fedora: python3-pyqt6, openSUSE: python3-PyQt6, Arch: python-pyqt6
 ```
 
 ## 2. opencode

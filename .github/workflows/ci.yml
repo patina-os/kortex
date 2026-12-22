@@ -13,9 +13,13 @@ jobs:
       - name: shellcheck
         run: shellcheck install.sh uninstall.sh
       - name: ruff
-        run: pipx run ruff check kortex.py tests/
+        run: pipx run ruff check kortex.py kortex-window.py tests/
+      - name: Qt and D-Bus for the window's tests
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q python3-pyqt6 python3-dbus
       - name: Unit tests
-        run: python3 -m unittest discover -s tests -v
+        run: /usr/bin/python3 -m unittest discover -s tests -v
 
   end-to-end:
     # kortex through D-Bus as KRunner calls it, against a real `opencode serve` and a

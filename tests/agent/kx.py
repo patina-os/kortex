@@ -59,7 +59,7 @@ def up():
     address = daemon.stdout.readline().strip()
     (RUN / "address").write_text(address)
     (RUN / "pids").write_text(f"{daemon.pid}\n")
-    env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address)
+    env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address, KORTEX_WINDOW="off")  # the palette's rows
     (RUN / "record").touch()
     fake = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parent.parent / "fake_krunner.py"), str(RUN / "record")], env=env,
                             stdout=subprocess.PIPE, text=True, start_new_session=True)

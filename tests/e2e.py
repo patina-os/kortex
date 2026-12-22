@@ -96,7 +96,7 @@ def main(agent):
     env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_DATA_HOME=str(home / ".local/share"), XDG_STATE_HOME=str(home / ".local/state"),
                XDG_CACHE_HOME=str(home / ".cache"), HERMES_HOME=str(home / ".hermes"),
-               NO_PROXY="127.0.0.1,localhost", **{f"KORTEX_{agent.upper()}": program})
+               NO_PROXY="127.0.0.1,localhost", KORTEX_WINDOW="off", **{f"KORTEX_{agent.upper()}": program})
     for name in ("KORTEX_OPENCODE_URL", "KORTEX_HERMES_URL", "KORTEX_AGENT"):
         env.pop(name, None)
     services = home / "dbus-services"
