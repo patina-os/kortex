@@ -191,9 +191,11 @@ def main(agent):
         assert "permission" not in " ".join(str(m[0]) for m in k.Match(marker))
         print("e2e: allowed once, the file is there, the answer reads:", repr(str(done[1])))
 
-        # The first `ai` shows what kortex has; the list arrives a moment later.
+        # The first `ai` shows what kortex has; the list arrives a moment later, or once
+        # opencode has fetched its plugin package, for which it answers nothing for about
+        # a minute, in the first minutes after an install (30 s failed one run in three).
         wait_for("ai to list the conversation",
-                 lambda: any(str(m[0]).startswith("session" + SEP) for m in k.Match("ai", timeout=5)), 30)
+                 lambda: any(str(m[0]).startswith("session" + SEP) for m in k.Match("ai", timeout=5)), 180)
         print("e2e: ai lists the conversation")
 
         # A service connected while the server runs, as `patina ai connect` does it: the
@@ -220,7 +222,7 @@ def main(agent):
         # Hermes may still send a request of its own from before the restart (its work
         # after an answer), so the check is that a request after the change has the tool.
         wait_for(f"a model request with {tool}",
-                 lambda: any(tool in t for t in mock_llm.TOOLS_SEEN[asked_before:]), 120)
+                 lambda: any(tool in t for t in mock_llm.TOOLS_SEEN[asked_before:]), 180)
         print("e2e: an MCP server connected while kortex runs reaches the model:", tool)
 
         def told():

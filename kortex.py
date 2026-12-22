@@ -41,7 +41,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 SERVICE = "io.github.patina_os.kortex"
 OBJECT_PATH = "/runner"
 IFACE = "org.kde.krunner1"
@@ -1008,7 +1008,7 @@ class Opencode(Server):
         now = mtime(path)
         if self.url is None or now == self.config_seen:
             return
-        self.config_seen = now
+        seen, self.config_seen = self.config_seen, now
         try:
             wanted = json.loads(path.read_text()).get("mcp") or {}
             running = self.request("GET", "/mcp", start=False) or {}
@@ -1017,6 +1017,9 @@ class Opencode(Server):
                     log(f"adding the MCP server {name} to the running agent")
                     config = json.loads(fill_placeholders(json.dumps(config), path.parent))
                     self.request("POST", "/mcp", {"name": name, "config": config}, start=False)
+        except Busy:
+            self.config_seen = seen  # not added yet: the next call adds it
+            raise
         except (OSError, ValueError, AttributeError, AgentError) as e:
             log(f"MCP servers of {path} not added: {e}")  # opencode reports its own file's problems
 
@@ -3155,7 +3158,10 @@ class Kortex:
                     raise NotReady(reason)
                 if kind == "ask" or not self.session:
                     self.session = self.agent.new_session(head(arg, 60))
-                self.agent.add_services()
+                try:
+                    until_free(self.agent.add_services)
+                except Busy as e:
+                    log(f"a connected service may be missing from this request: {e}")
                 self.agent.ask(self.session, arg)
                 return self.session
 
