@@ -47,6 +47,7 @@ from PyQt6.QtGui import (
     QTextFormat,
     QTextFrameFormat,
     QTextLength,
+    QTextOption,
     QTextTable,
 )
 from PyQt6.QtWidgets import (
@@ -245,11 +246,15 @@ class Look:
         QPushButton#go {{ background: {c['accent']}; color: {c['on_accent']}; border-color: {c['accent']};
                           font-weight: 600; }}
         QPushButton#go:hover {{ background: {mix(self.accent, self.text, 0.2).name()}; }}
-        QPushButton#go:focus {{ border: 2px solid {c['text']}; }}
+        QPushButton#go:focus {{ border: 2px solid {c['text']}; text-decoration: underline; }}
+        QPushButton#careful {{ background: transparent; color: {c['asks']}; border-color: {c['asks']}; font-weight: 600; }}
+        QPushButton#careful:hover {{ background: {c['hover']}; }}
+        QPushButton#careful:focus {{ background: {c['hover']}; border: 2px solid {c['text']}; }}
+        QPushButton#careful:disabled {{ color: {c['muted']}; border-color: {c['line']}; }}
         QPushButton#go:disabled {{ background: {mix(self.accent, self.ground, 0.5).name()}; border-color: transparent; }}
         QPushButton#chip {{ background: transparent; border-radius: 15px; text-align: left; padding: 6px 14px; }}
         QPushButton#chip:hover {{ background: {c['raised']}; border-color: {c['accent']}; }}
-        QPushButton#fold {{ background: transparent; border: 1px solid transparent; color: {c['muted']}; padding: 2px 4px;
+        QPushButton#fold {{ background: transparent; border: 1px solid transparent; color: {c['muted']}; padding: 2px 4px 2px 0;
                             text-align: left; }}
         QPushButton#fold:hover {{ color: {c['text']}; }}
         QPushButton#fold:focus {{ border-color: {c['accent']}; }}
@@ -671,7 +676,7 @@ class Block(QWidget):
         flow = Flow(holder)
         for i, (match_id, text, covers) in enumerate(choices):
             button = QPushButton(text.replace("&", "&&"))
-            button.setObjectName("go" if i == 0 and self.main else "")
+            button.setObjectName(self.main if i == 0 else "")
             tip(button, covers or text)
             button.setAutoDefault(True)  # Enter presses the one that has the keyboard
             button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -680,7 +685,7 @@ class Block(QWidget):
         self.box.addWidget(holder)
         return holder
 
-    main = False  # its first button is the one it is there for
+    main = ""  # how its first button looks: "go", what it is there for, or "careful"
 
     def pressed(self, match_id):
         self.setEnabled(False)  # for a moment: a double click would ask twice
@@ -778,7 +783,7 @@ class Steps(Block):
         self.fold.setIconSize(QSize(12, 12))
         self.fold.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.fold.setMinimumWidth(40)  # narrower than its words: cut, not the window widened
-        self.fold.clicked.connect(self.toggle)
+        self.fold.clicked.connect(self.unfold)
         self.box.addWidget(self.fold)
         self.list = None
         self.say()
@@ -794,6 +799,10 @@ class Steps(Block):
         self.fold.setText(line.replace("&", "&&"))
         self.fold.setIcon(chevron(bool(self.list)))
         self.fold.setToolTip("Hide the steps" if self.list else "Show each step and what came of it")
+
+    def unfold(self):
+        self.window().follows = False  # the line that was clicked stays where it is
+        self.toggle()
 
     def toggle(self):
         if self.list:
@@ -840,7 +849,7 @@ class Card(Block):
     """A step that asks, or a question. It takes no click in its first moment: one meant
     for the card before it, in the same place, would answer what was not read."""
 
-    main = True
+    main = "go"
 
     def frame(self, name):
         self.card = QFrame()
@@ -853,7 +862,15 @@ class Card(Block):
     def answers(self, choices):
         holder = self.buttons(choices)
         holder.setEnabled(False)
-        later(holder, HOLD, lambda: holder.setEnabled(True))
+        self.hold = QTimer(holder, singleShot=True, interval=HOLD)
+        self.hold.timeout.connect(lambda: holder.setEnabled(True))
+        self.hold.start()
+
+    def pressed_early(self):
+        """A press anywhere before the card takes one: it waits for a quiet moment from
+        then on, so clicks that go on from the card before never reach an answer."""
+        if self.hold.isActive():
+            self.hold.start()
 
     def update(self, data):
         # one that was answered and comes back asks again (kortex or the agent did not take it)
@@ -867,6 +884,7 @@ class Card(Block):
 class Ask(Card):
     def draw(self):
         d = self.data
+        self.main = "careful" if d["held"] else "go"
         self.frame("ask")
         head = QHBoxLayout()
         head.addWidget(words(d["label"], "risk"), 1)
@@ -879,14 +897,16 @@ class Ask(Card):
             self.box.addWidget(Code(d["step"], wrap=True, diff=d["diff"], most=14))
         if d["note"]:
             self.box.addWidget(words(d["note"], "warning"))
-        self.answers([(c["id"], c["text"], c["covers"]) for c in d["choices"] if c["kind"] != "info"])
+        self.answers([(c["id"], c["text"], c["covers"]) for c in d["choices"]])
         for c in d["choices"]:
-            if c["covers"] or c["kind"] == "info":
-                self.box.addWidget(words(f"{c['text']}: {c['covers']}" if c["covers"] else c["text"], "muted"))
+            if c["covers"]:
+                self.box.addWidget(words(f"{c['text']}: {c['covers']}", "muted"))
+        if d["hint"]:
+            self.box.addWidget(words(d["hint"], "muted"))
 
 
 class Question(Card):
-    main = False
+    main = ""
 
     def draw(self):
         self.frame("question")
@@ -898,7 +918,7 @@ class Question(Card):
         self.box.addWidget(words("Or type your answer below.", "muted"))
 
 
-LOST = "kortex did not answer. Try again in a moment."
+LOST = "kortex did not answer in time. It may still take what you sent: look here again before you send it twice."
 KINDS = {"you": You, "say": Say, "steps": Steps, "note": Note, "ask": Ask, "question": Question}
 
 
@@ -946,7 +966,7 @@ class Send(QAbstractButton):
 
     def become(self, stops):
         self.stops = stops
-        says = "Stop" if stops else "Send"
+        says = "Stop (Esc)" if stops else "Send"
         self.setToolTip(says)
         self.setAccessibleName(says)
         self.update()
@@ -994,6 +1014,8 @@ class Field(QFrame):
         self.edit.setAccessibleName("Your message")
         self.edit.setTabChangesFocus(True)
         self.edit.document().setDocumentMargin(0)
+        self.edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.edit.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.edit.installEventFilter(self)
         self.edit.textChanged.connect(self.changed)
@@ -1062,6 +1084,7 @@ class Window(QWidget):
         self.setWindowTitle("kortex")
         self.talk, self.blocks, self.said, self.placing = {}, [], None, 0.0
         self.docked, self.size_kept = self.remembered()
+        self.asks = self.news = False  # what waits at the end while the user reads further up
         self.coloring = False  # a palette change of the window's own making
         self.follows = True  # the view stays at the conversation's end as it grows
         self.resize(self.size_kept)
@@ -1076,9 +1099,7 @@ class Window(QWidget):
         self.field.stopped.connect(lambda: self.kortex("Stop"))
         below = QHBoxLayout()
         below.setContentsMargins(16, 6, 16, 14)
-        below.addStretch(1)
-        below.addWidget(self.field, 100)
-        below.addStretch(1)
+        below.addWidget(self.field)
         self.field.setMaximumWidth(COLUMN)
         self.rest = QWidget()  # a yes that covers later steps is in force: said while it is
         row = QHBoxLayout(self.rest)
@@ -1090,7 +1111,7 @@ class Window(QWidget):
         page.addWidget(self.rest)
         page.addLayout(below)
         for keys, does in (("Ctrl+N", self.new), ("Ctrl+W", self.close), ("Ctrl+Shift+D", self.toggle_dock),
-                           ("Ctrl+H", self.show_recent)):
+                           ("Ctrl+H", self.show_recent), ("Esc", self.stop)):
             QShortcut(QKeySequence(keys), self, activated=does)
         self.end = QTimer(self, singleShot=True, interval=KEEP * 1000)
         self.end.timeout.connect(QApplication.quit)
@@ -1137,9 +1158,7 @@ class Window(QWidget):
         middle.setContentsMargins(16, 18, 16, 10)
         column = QWidget()
         column.setMaximumWidth(COLUMN)
-        middle.addStretch(1)
-        middle.addWidget(column, 100)
-        middle.addStretch(1)
+        middle.addWidget(column)  # centred where the window is wider than it
         self.column = QVBoxLayout(column)
         self.column.setContentsMargins(0, 0, 0, 0)
         self.column.setSpacing(14)
@@ -1156,7 +1175,6 @@ class Window(QWidget):
         self.down.setIcon(QIcon.fromTheme("go-down"))
         self.down.clicked.connect(self.to_end)
         self.down.hide()
-        self.log.installEventFilter(self)
         return self.log
 
     # -- what kortex says
@@ -1181,7 +1199,7 @@ class Window(QWidget):
         self.detail.setText(talk["agent"])
         wanted = list(talk["blocks"])
         if talk["examples"]:
-            wanted = [{"kind": "examples", "examples": talk["examples"]}]
+            wanted.insert(0, {"kind": "examples", "examples": talk["examples"]})
         elif talk["loading"]:
             wanted = [{"kind": "note", "text": "Loading the conversation…", "tone": "info", "actions": []}]
         for i, data in enumerate(wanted):
@@ -1194,13 +1212,18 @@ class Window(QWidget):
             block = make(data, self.press)
             self.column.insertWidget(len(self.blocks), block)
             self.blocks.append(block)
+            if isinstance(block, Card):  # Tab from the text field comes to its answers first
+                before = self.field.button
+                for button in block.findChildren(QPushButton):
+                    self.setTabOrder(before, button)
+                    before = button
         self.drop(len(wanted))
         live = talk["live"]
         self.live.setVisible(bool(live))
         if live:
             self.live.show_line(live)
         self.field.busy(bool(live and live["stop"]), talk["sending"])
-        asks = wanted[-1]["kind"] if wanted else ""
+        asks = next((b["kind"] for b in wanted if b["kind"] in ("ask", "question")), "")
         self.field.edit.setPlaceholderText(
             "Type your answer" if asks == "question" else "Or say what to do instead" if asks == "ask"
             else "Ask, or say what to do" if not talk["blocks"] else "Reply")
@@ -1212,7 +1235,9 @@ class Window(QWidget):
         self.recent_button.setEnabled(not talk["sending"])
         if moved:
             self.to_end()
-        self.down.setVisible(not self.follows and bool(self.blocks))
+        self.asks = asks in ("ask", "question")
+        self.news = not self.follows and bool(self.blocks)
+        self.offer_end()
 
     def drop(self, start):
         # What goes hands the keyboard to the text field, before Qt does to the next
@@ -1228,12 +1253,20 @@ class Window(QWidget):
 
     def scrolled(self, value):
         self.follows = value >= self.log.verticalScrollBar().maximum() - 40
-        if self.follows:
-            self.down.hide()
+        self.news = self.news and not self.follows
+        self.offer_end()
+
+    def offer_end(self):
+        """The button that leads to the end, while the user reads further up and something
+        came since or waits for an answer there."""
+        self.down.setText("Answer needed below" if self.asks else "New below")
+        size = self.down.sizeHint()
+        self.down.setGeometry((self.log.width() - size.width()) // 2, self.log.height() - size.height() - 8,
+                              size.width(), size.height())
+        self.down.setVisible(not self.follows and (self.asks or self.news))
 
     def to_end(self):
         self.follows = True
-        self.down.hide()
         bar = self.log.verticalScrollBar()
         bar.setValue(bar.maximum())
 
@@ -1269,7 +1302,7 @@ class Window(QWidget):
             return
         for s in found:
             title = self.fontMetrics().elidedText(" ".join(s["title"].split()), Qt.TextElideMode.ElideRight, MENU - 120).replace("&", "&&")
-            action = menu.addAction(f"{title}\t{ago(s['at'])}")
+            action = menu.addAction(f"{title}\t{'working' if s['working'] else ago(s['at'])}")
             if s["id"] == self.talk["session"]:
                 bold = action.font()
                 bold.setBold(True)
@@ -1376,6 +1409,33 @@ class Window(QWidget):
         self.stand()
         self.end.start()
 
+    def typed(self, watched, event):
+        """What is typed goes to the text field, wherever a click or Tab left the keyboard:
+        a sentence begun on a card's button would press it with its first space. True when
+        the key was dealt with; Space and Enter keep pressing the button that has them."""
+        edit = self.field.edit
+        if watched is edit or not isinstance(watched, QWidget) or watched.window() is not self:
+            return False
+        button = isinstance(watched, QAbstractButton)
+        enter = event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+        if button and enter:
+            watched.click()
+            return True
+        if button and event.key() == Qt.Key.Key_Space:
+            return False
+        held = event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+                                    | Qt.KeyboardModifier.MetaModifier)
+        if not enter and not event.matches(QKeySequence.StandardKey.Paste) and (held or not event.text().isprintable()
+                                                                                or not event.text()):
+            return False
+        edit.setFocus()
+        QApplication.sendEvent(edit, event)
+        return True
+
+    def stop(self):
+        if self.field.working:
+            self.kortex("Stop")
+
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.ActivationChange, QEvent.Type.WindowStateChange) and self.talk:
@@ -1387,11 +1447,16 @@ class Window(QWidget):
             self.size_kept = self.size()
 
     def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.KeyPress:
+            return self.typed(watched, event)
         if watched is self.log and event.type() == QEvent.Type.Resize:
-            size = self.down.sizeHint()
-            self.down.setGeometry((self.log.width() - size.width()) // 2, self.log.height() - size.height() - 8,
-                                  size.width(), size.height())
-        elif event.type() == QEvent.Type.Expose:
+            self.offer_end()
+        elif watched is self.windowHandle() and event.type() in (QEvent.Type.MouseButtonPress,
+                                                                 QEvent.Type.MouseButtonDblClick):
+            for block in self.blocks:  # here, since a disabled button keeps a press to itself
+                if isinstance(block, Card):
+                    block.pressed_early()
+        elif watched is self.windowHandle() and event.type() == QEvent.Type.Expose:
             QTimer.singleShot(0, self.stand)
         return False
 
@@ -1488,7 +1553,7 @@ def main():
     window.setStyleSheet(LOOK.sheet())
     window.dock_button.setChecked(window.docked)
     window.create()
-    window.windowHandle().installEventFilter(window)
+    app.installEventFilter(window)  # its window's exposure, and what is typed
 
     class Service(dbus.service.Object):
         @dbus.service.method(WINDOW, in_signature="s")

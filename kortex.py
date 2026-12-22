@@ -74,6 +74,9 @@ REFRESH_MS = 700
 BUSY_WAIT = 150  # seconds a busy server kortex started is asked again before it reads as not reachable
 SEND_WAIT = 150  # seconds a request is held for a busy server kortex started, then sent again if it is not there
 IDLE_EXIT = 15 * 60  # seconds without a request before kortex and its server stop
+# What a user types at a card in place of a button, in English and German
+YES_WORDS = frozenset({"yes", "y", "yep", "ok", "okay", "sure", "allow", "go", "ja", "klar", "mach"})
+NO_WORDS = frozenset({"no", "n", "nope", "don't", "dont", "deny", "stop", "cancel", "nein", "nicht", "stopp"})
 TALKED = 15 * 60  # seconds after which Meta+A begins a new conversation in the window
 RECENT = 20  # conversations the window lists
 MAX_OUTPUT = 1500  # characters of a step's output the window shows, its end
@@ -2652,6 +2655,8 @@ def turn_shown(turn, asking=()):
             blocks.append({"kind": "say", "text": part["text"].strip()})
         elif (part.get("type") == "tool" and not composing(part) and part.get("tool") not in NOT_A_STEP
               and part.get("callID") not in asking):
+            if part.get("tool") in ("question", "clarify") and (part.get("state") or {}).get("status") in ("pending", "running"):
+                continue  # the question has its card
             told = question_shown(part)
             if told:
                 blocks += told
@@ -2692,6 +2697,13 @@ def turn_end(messages):
     return []
 
 
+def past(blocks):
+    """The end of a turn (`turn_end`) once another followed: how it ended, without what it
+    offered or told the user to do."""
+    return [dict(b, text=b["text"].removesuffix(" Say what to do instead."), actions=[]) if b["kind"] == "note" else b
+            for b in blocks if b["text"] != UNFINISHED]
+
+
 def asking_shown(p, messages, handover=False, more=0):
     """A step that asks, as the window's card: what it would do (`risk`), the step as it is
     written and the answers. The agent's own words stand above the card in the
@@ -2706,10 +2718,11 @@ def asking_shown(p, messages, handover=False, more=0):
         told += f" ({', '.join(p.get('patterns') or [])})"
     what = asked_for(p, messages)
     return {"kind": "ask", "id": p["id"], "label": label, "held": held, "more": more,
-            "told": "" if kind in ("bash", None) else told[:1].upper() + told[1:],
+            "told": "" if kind in ("bash", "edit", None) else told[:1].upper() + told[1:],
             "step": "" if what == "*" else what, "diff": kind == "edit", "note": service_note(p),
+            "hint": "This kind of step asks every time." if handover and held else "",
             "choices": [{"id": k + SEP + p["id"], "kind": k, "text": words, "covers": covers}
-                        for k, words, covers in choices(p, handover)]}
+                        for k, words, covers in choices(p, handover) if k in ANSWERS]}
 
 
 # A connected service whose server did not start (the test round of 30 November 2026:
@@ -2865,6 +2878,7 @@ class Kortex:
         self.asks = {}  # the notification that asks, by the step's request id or the question's (id, index)
         self.quiet_at = None  # when the agent's server said last that nothing of it works
         self.window = "closed"  # kortex's window: closed, hidden (minimised), open (behind others) or front
+        self.said_yes = None  # the step the user typed a yes to, which allows nothing
         self.in_window = False  # what runs now was pressed in the window: nothing is to be opened for it
         self.told_window = None  # what the window was told last
         self.drawn = None  # (session, messages) the window drew last, shown on while newer ones are fetched
@@ -3503,9 +3517,17 @@ class Kortex:
         state = self.current() or {}
         asked = state.get("questions") or []
         step = next((p["id"] for p in state.get("permissions", []) if p["id"] != UNREADABLE["id"]), None)
-        if step and not self.waiting:
+        word = text.lower().rstrip(".!")
+        if step and not self.waiting and word in YES_WORDS:
+            self.said_yes = step  # words allow nothing; the card says what does
+            self.tell_window()
+        elif step and not self.waiting and word in NO_WORDS:
+            self.press("deny" + SEP + step)
+        elif step and not self.waiting:
             self.settle(state, step)
             self.press("continue" + SEP + text, instead=step)
+        elif word in ("stop", "stopp") and state and state["status"][0] != "idle":
+            self.stop()
         elif asked and not self.waiting:
             self.press(SEP.join(("option", asked[0]["id"], str(asked[0]["index"]), text)))
         else:
@@ -3587,9 +3609,7 @@ class Kortex:
             if queued and i == len(cut) - 1 - (not pending):
                 continue  # not ended
             if i < len(cut) - 1 or not (working or cutting):
-                # what an earlier turn offered (Ask again) is past: its words stay
-                blocks += [b if i == len(cut) - 1 or b["kind"] != "note" else dict(b, actions=[])
-                           for b in turn_end(until)]
+                blocks += turn_end(until) if i == len(cut) - 1 else past(turn_end(until))
         if (state and not working and not pending and messages and not replied(messages, "")
                 and not reply_of(messages)[2]):
             blocks.append(note(NOT_TAKEN, "warning", ("continue" + SEP + asked_last(messages), "Ask again")))
@@ -3603,20 +3623,26 @@ class Kortex:
         blocks += self.notes(state)
         if asking:
             blocks += self.asking_blocks(state)
-        return {"session": self.session or "", "title": head(asked_last(cut[0][1]) if cut else pending, 80),
+        empty = not blocks and not self.session
+        others = self.earlier_waiting()
+        if others:
+            more = f" · {len(others) - 1} more" if len(others) > 1 else ""
+            blocks.append(note(others[0][1] + more, "warning", (others[0][0], "Show it")))
+        return {"session": self.session or "", "title": head(" ".join((asked_last(cut[0][1]) if cut else pending).split()), 80),
                 "agent": " · ".join(w for w in (self.agent.title, provider_label(provider_of(messages))) if w),
                 "blocks": blocks, "live": None if asking else self.live(state, messages, working or cutting),
                 "loading": bool(self.session and not state and not blocks and not self.unreachable),
-                "examples": [] if blocks or self.session else list(EXAMPLES), "sending": bool(self.waiting),
+                "examples": list(EXAMPLES) if empty else [], "sending": bool(self.waiting),
                 "rest": self.rest is not None and self.rest == self.session,
                 "handover": handover_on() if self.agent.title != "Hermes" else None,
                 "recent": None if self.recent is None else [
                     {"id": s["id"], "title": s.get("title") or "Conversation",
-                     "at": s.get("time", {}).get("updated", 0)} for s in self.recent]}
+                     "at": s.get("time", {}).get("updated", 0), "working": s["id"] in self.earlier}
+                    for s in self.recent]}
 
     def notes(self, state):
         """What kortex says itself at the conversation's end: what went wrong, a service that
-        did not start, another conversation that waits for an answer."""
+        did not start."""
         found = []
         for name, why in sorted(((state or {}).get("failed") or {}).items()):
             found.append(note(SERVICE_DOWN.format(title=service_title(name), name=name, why=f": {why}" if why else ""),
@@ -3631,15 +3657,14 @@ class Kortex:
             found.append(note(f"{self.problem_was}: {self.problem}", "error", *offered))
         elif self.unreachable:
             found.append(note(self.unreachable, "error", ("problem", "Try again")))
-        for match_id, text, *_rest in self.earlier_waiting():
-            found.append(note(text, "warning", (match_id, "Show it")))
         return found
 
     def asking_blocks(self, state):
         """The step that asks first, or else the agent's question, as a card."""
         if state["permissions"]:
-            return [asking_shown(state["permissions"][0], state["messages"], self.handover,
-                                 len(state["permissions"]) - 1)]
+            p = state["permissions"][0]
+            card = asking_shown(p, state["messages"], self.handover, len(state["permissions"]) - 1)
+            return [dict(card, hint=f"To allow it, press {ALLOW_ONCE}.") if p["id"] == self.said_yes else card]
         q = state["questions"][0]
         about = q.get("about") or []
         return [{"kind": "question", "id": f"{q['id']} {q['index']}", "text": q["question"], "choices": [
@@ -4081,6 +4106,8 @@ def main():
     bus.set_exit_on_disconnect(False)
     bus.call_on_disconnection(lambda _bus: loop.quit())
 
+    NOTIFICATIONS = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications")
+
     def ignore(*_):
         pass
 
@@ -4196,9 +4223,7 @@ def main():
 
         def dismiss(self, note):
             """Close a notification that asked for something answered since."""
-            bus.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").CloseNotification(
-                dbus.UInt32(note), dbus_interface="org.freedesktop.Notifications",
-                reply_handler=ignore, error_handler=ignore)
+            bus.call_async(*NOTIFICATIONS, "CloseNotification", "u", (note,), ignore, ignore)
 
         def notify(self, summary, body, replaces=0, transient=False, then=None, actions=()):
             # "default" is a click on the notification, "show" its button; both open the
@@ -4207,12 +4232,12 @@ def main():
             # the history.
             hints = {"transient": dbus.Boolean(True)} if transient else {}
             buttons = [word for action in actions for word in action]
-            bus.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").Notify(
-                "kortex", dbus.UInt32(replaces), ICON, summary, body,
-                dbus.Array(["default", "Show"] + buttons + ["show", "Show"], signature="s"),
-                dbus.Dictionary(hints, signature="sv"), dbus.Int32(-1),
-                dbus_interface="org.freedesktop.Notifications",
-                reply_handler=lambda note: then and then(int(note)), error_handler=logged)
+            # Not through get_object, which waits for the server: kortex stood still for
+            # 20 seconds where none ran
+            bus.call_async(*NOTIFICATIONS, "Notify", "susssasa{sv}i",
+                           ("kortex", replaces, ICON, summary, body,
+                            ["default", "Show"] + buttons + ["show", "Show"], hints, -1),
+                           lambda note: then and then(int(note)), logged)
 
     class Worker:
         """The thread that makes every request to the agent, one after another, so the

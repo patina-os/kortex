@@ -58,12 +58,14 @@ takes effect at the next request.
   (Ctrl+Shift+D) puts it at the right edge, full height and above other windows; it
   remembers both that and its size.
 - **Enter sends**, Shift+Enter begins a new line. While the agent works, a message waits
-  until its answer ends, and Stop is in the place of Send while nothing is typed.
+  until its answer ends, and Stop is in the place of Send while nothing is typed; Esc
+  stops too.
 - **A step that asks** is a card: what it would do in kortex's words, the step itself,
   and its answers to click (or Tab and Enter). The keyboard stays in the text field, so
-  Enter never allows. What you type meanwhile is what to do instead: kortex says no to
-  the step first. A card takes no click in its first half second, in case that click
-  was meant for what stood there before.
+  Enter never allows, and what you type goes there wherever the keyboard was. What you
+  send meanwhile is what to do instead: kortex says no to the step first. A "yes" in
+  words allows nothing; the card says what does. A card takes a click only after half a
+  second without one, in case it was meant for what stood there before.
 - **The agent's steps** are one line, "3 steps: df, du, read a file"; a click shows each
   with its command and the end of its output.
 - **A question of the agent's** has its answers as buttons; typing answers it as well.

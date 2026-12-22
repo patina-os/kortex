@@ -180,6 +180,19 @@ class Does(unittest.TestCase):
         k.say("neither")
         self.assertEqual((oc.answered, oc.asked), ([("q1", [["neither"]])], []))
 
+    def test_a_yes_in_words_allows_and_denies_nothing(self):
+        k, oc, *_ = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
+        k.say("Yes.")
+        self.assertEqual((oc.replies, oc.asked), ([], []))
+        self.assertIn(kortex.ALLOW_ONCE, k.talk()["blocks"][-1]["hint"])
+        k.say("no")
+        self.assertEqual((oc.replies, oc.asked), ([("per_1", "reject")], []))
+
+    def test_stop_in_words(self):
+        k, oc, *_ = started(*busy()["messages"], status="busy")
+        k.say("stop")
+        self.assertEqual((oc.aborted, oc.asked), (["ses_1"], []))
+
     def test_stop_and_new(self):
         k, oc, *_ = started(*busy()["messages"], status="busy")
         k.stop()
@@ -296,6 +309,34 @@ class Drawn(unittest.TestCase):
         QTest.keyClick(window.field.edit, self.w.Qt.Key.Key_Return)
         QTest.keyClick(window.field.edit, self.w.Qt.Key.Key_Space)
         self.assertEqual([c for c in calls if c[0] in ("Press", "Say", "Stop")], [])
+
+    def test_a_sentence_begun_on_allow_goes_to_the_field(self):
+        k, *_ = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
+        window, calls = self.window(k.talk())
+        self.app.installEventFilter(window)
+        self.addCleanup(self.app.removeEventFilter, window)
+        self.pump(self.w.HOLD / 1000 + 0.2)
+        from PyQt6.QtTest import QTest
+        allow = next(b for b in window.blocks[-1].findChildren(self.w.QPushButton) if b.text() == kortex.ALLOW_ONCE)
+        allow.setFocus()
+        for key in "no keep":
+            QTest.keyClicks(window.focusWidget(), key)
+        self.assertEqual(window.field.edit.toPlainText(), "no keep")
+        self.assertEqual([c for c in calls if c[0] == "Press"], [])
+
+    def test_clicks_that_go_on_reach_no_later_card(self):
+        k, *_ = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
+        window, calls = self.window(k.talk())
+        self.app.installEventFilter(window)
+        self.addCleanup(self.app.removeEventFilter, window)
+        from PyQt6.QtTest import QTest
+        allow = next(b for b in window.blocks[-1].findChildren(self.w.QPushButton) if b.text() == kortex.ALLOW_ONCE)
+        for _ in range(12):
+            at = allow.mapTo(window, allow.rect().center())
+            QTest.mouseClick(window.windowHandle(), self.w.Qt.MouseButton.LeftButton, pos=at)
+            self.pump(0.1)
+        self.assertFalse(allow.isEnabled())
+        self.assertEqual([c for c in calls if c[0] == "Press"], [])
 
     def test_a_card_answers_once_and_not_at_once(self):
         k, *_ = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
