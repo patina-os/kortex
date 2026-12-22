@@ -24,6 +24,7 @@ import base64
 import configparser
 import html
 import http.client
+import importlib.util
 import json
 import os
 import queue
@@ -44,6 +45,7 @@ from pathlib import Path
 VERSION = "0.13.1"
 SERVICE = "io.github.patina_os.kortex"
 OBJECT_PATH = "/runner"
+WINDOW = SERVICE + ".window"  # the name of the window's own program, kortex-window.py
 IFACE = "org.kde.krunner1"
 RUNNER_ID = "kortex"  # X-KDE-PluginInfo-Name in kortex.desktop
 TRIGGER = "ai"
@@ -71,6 +73,9 @@ REFRESH_MS = 700
 BUSY_WAIT = 150  # seconds a busy server kortex started is asked again before it reads as not reachable
 SEND_WAIT = 150  # seconds a request is held for a busy server kortex started, then sent again if it is not there
 IDLE_EXIT = 15 * 60  # seconds without a request before kortex and its server stop
+TALKED = 15 * 60  # seconds after which Meta+A begins a new conversation in the window
+RECENT = 20  # conversations the window lists
+MAX_OUTPUT = 1500  # characters of a step's output the window shows, its end
 CATEGORY_RELEVANCE = 100  # KRunner::QueryMatch::CategoryRelevance::Highest
 CATEGORY_LOWEST = 0  # ::Lowest, for "Ask kortex" below what a search finds
 # A search that starts with one of these and has three words or more reads as a request
@@ -566,6 +571,20 @@ def handover_on():
         except OSError:
             given = ""
     return given.strip() == "on"
+
+
+def window_on():
+    """True when the conversation opens in a window of kortex's own: the window's program
+    is installed, Qt's Python bindings (python3-pyqt6) too, and the user did not choose the
+    palette: KORTEX_WINDOW, else ~/.config/kortex/window, `off`."""
+    given = os.environ.get("KORTEX_WINDOW")
+    if given is None:
+        try:
+            given = (config_dir() / "window").read_text()
+        except OSError:
+            given = ""
+    return (given.strip() != "off" and Path(__file__).with_name("kortex-window.py").exists()
+            and importlib.util.find_spec("PyQt6") is not None)
 
 
 def set_handover(on):
@@ -2372,6 +2391,28 @@ def done_so_far(messages, most=6):
     return "Done so far: " + ("… · " if len(names) > most else "") + " · ".join(names[-most:])
 
 
+CHOICE_ICONS = {"allow": "dialog-ok-apply", "always": "media-playlist-repeat", "rest": "dialog-ok-apply",
+                "info": "dialog-information", "deny": "dialog-cancel"}
+
+
+def choices(p, handover=False):
+    """The answers a step that asks offers, in their order: (kind, words, what it covers),
+    the kind one of ANSWERS, or "info" for a line that only says something. Allow this
+    once, then Always (where it may be offered) or, with `handover`, Allow the rest of
+    this task (not for a held step), then Don't."""
+    label, held = risk(p)
+    offered = [("allow", ALLOW_ONCE, "")]
+    if always_offered(p) and (p.get("always") or p.get("always") is None) and (not held or p.get("always") is None):
+        # kortex keeps it, for every conversation: a command alone, without a redirect or
+        # a second command, starting as this one does
+        offered.append(("always", f"Always allow: {rule_words(p)}", ALWAYS_COVERS))
+    elif handover and not held:
+        offered.append(("rest", ALLOW_REST, STILL_ASKS))
+    elif handover:
+        offered.append(("info", f"{label}: asks every time, also with {ALLOW_REST}", ""))
+    return offered + [("deny", DENY, "")]
+
+
 def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, ran=(), cut=True):
     """The matches of the conversation (`kortex ›`), as a chat shows it: what the agent
     asks to do, in its own words, and what it asks the user; while it works, a status
@@ -2398,7 +2439,7 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
             matches.append(match("stuck", "The agent waits for an answer kortex cannot show (an opencode bug)",
                                  "dialog-warning", 1.0, "Clears when opencode restarts"))
             continue
-        label, held = risk(p)
+        label = risk(p)[0]
         at = 1.0 - i * 0.05
         text = f"<b>{html.escape(label, quote=False)}</b><br>" + asking_html(p, state["messages"])
         # all of it, never elided; Enter on it answers nothing, its answers are the rows below
@@ -2407,19 +2448,10 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
         if not first:  # one question at a time has its answers as rows; the next has them once this is answered
             continue
         first = False
-        matches.append(match("allow" + SEP + p["id"], ALLOW_ONCE, "dialog-ok-apply", at - 0.01, "Enter"))
-        if always_offered(p) and (p.get("always") or p.get("always") is None) and (not held or p.get("always") is None):
-            # kortex keeps it, for every conversation: a command alone, without a
-            # redirect or a second command, starting as this one does
-            matches.append(match("always" + SEP + p["id"], f"Always allow: {rule_words(p)}\n{ALWAYS_COVERS}",
-                                 "media-playlist-repeat", at - 0.02, "Enter", (), True))
-        elif handover and not held:
-            matches.append(match("rest" + SEP + p["id"], f"{ALLOW_REST}\n{STILL_ASKS}", "dialog-ok-apply", at - 0.02,
-                                 "Enter", (), True))
-        elif handover:
-            matches.append(match("info" + SEP + "held", f"{label}: asks every time, also with {ALLOW_REST}",
-                                 "dialog-information", at - 0.02, "", (), True))
-        matches.append(match("deny" + SEP + p["id"], DENY, "dialog-cancel", at - 0.03, "Enter"))
+        for n, (kind, words, covers) in enumerate(choices(p, handover), 1):
+            matches.append(match(kind + SEP + (p["id"] if kind in ANSWERS else "held"),
+                                 words + (f"\n{covers}" if covers else ""), CHOICE_ICONS[kind], at - n * 0.01,
+                                 "Enter" if kind in ANSWERS else "", (), bool(covers) or kind not in ANSWERS))
     questions = state.get("questions") or []
     if questions:
         q = questions[0]
@@ -2542,6 +2574,134 @@ def view(state, elapsed=None, agent="", stop=False, handover=False, rest=False, 
         elif steps:
             matches.append(match("steps", "Show every step", "view-right-new", 0.66, "Opens the panel beside your windows"))
     return matches
+
+
+# ---- what the window shows ---------------------------------------------------------------
+#
+# The window (kortex-window.py) draws; what it says is decided here, from the same
+# functions as the palette's rows. It gets the conversation as plain data (`Kortex.talk`)
+# and sends back what the user typed, or the id of what they pressed: a match id, as
+# KRunner would.
+
+
+def turns(messages):
+    """The conversation cut at the user's requests: (the messages up to the end of a turn,
+    the messages of the turn alone), one for each request."""
+    starts = [i for i, m in enumerate(messages) if m["info"].get("role") == "user"] or [0]
+    ends = starts[1:] + [len(messages)]
+    return [(messages[:end], messages[start:end]) for start, end in zip(starts, ends, strict=True)]
+
+
+def step_shown(part):
+    """A step for the window: what it is in words, what it ran or was given, what came of
+    it (`how`: "", "failed", "stopped", "denied" or "running") and the end of its output."""
+    state = part.get("state") or {}
+    given = state.get("input") or {}
+    command = given.get("command")
+    if isinstance(command, str) and command.strip():
+        name, detail = step_name(command), command.strip()
+    else:
+        name = tool_words(part)
+        detail = str(given.get("filePath") or given.get("path") or given.get("url") or ", ".join(given_words(given)))
+    how = how_it_went(part).strip(" ()") or ("running" if state.get("status") in ("pending", "running") else "")
+    if how == "failed" and "aborted" in str(state.get("error")):
+        how = "stopped"  # by the user's Stop
+    output = state.get("output") if how != "denied" else ""
+    output = output.strip() if isinstance(output, str) else ""
+    if len(output) > MAX_OUTPUT:
+        output = "…" + output[-MAX_OUTPUT:]
+    return {"name": name, "detail": detail, "how": how, "output": output}
+
+
+def question_shown(part):
+    """A question of the agent's that has its answers, as what was said: the question,
+    then the user's answer. Empty for any other step, and where the answers are not kept."""
+    state = part.get("state") or {}
+    asked = (state.get("input") or {}).get("questions")
+    answers = (state.get("metadata") or {}).get("answers")
+    if part.get("tool") != "question" or not isinstance(asked, list) or not isinstance(answers, list):
+        return []
+    blocks = []
+    for one, given in zip(asked, answers, strict=False):
+        if isinstance(one, dict) and isinstance(given, list):
+            blocks += [{"kind": "say", "text": str(one.get("question") or one.get("header") or "")},
+                       {"kind": "you", "text": ", ".join(map(str, given)) or "No answer"}]
+    return blocks
+
+
+def turn_shown(turn, asking=()):
+    """The blocks of one turn, in order: the user's words (`you`), what the agent said
+    (`say`, Markdown) and its steps between two of its sentences together (`steps`).
+    `asking`: the calls that wait for the user's answer, which their card shows."""
+    blocks = []
+    asked = asked_last(turn)
+    if asked:
+        blocks.append({"kind": "you", "text": asked})
+    for part in reply_parts(turn):
+        if part.get("synthetic") or part.get("ignored"):
+            continue
+        if part.get("type") == "text" and part.get("text", "").strip():
+            blocks.append({"kind": "say", "text": part["text"].strip()})
+        elif (part.get("type") == "tool" and not composing(part) and part.get("tool") not in NOT_A_STEP
+              and part.get("callID") not in asking):
+            told = question_shown(part)
+            if told:
+                blocks += told
+                continue
+            if not blocks or blocks[-1]["kind"] != "steps":
+                blocks.append({"kind": "steps", "steps": []})
+            blocks[-1]["steps"].append(step_shown(part))
+    return blocks
+
+
+def note(text, tone="info", *actions):
+    """A line of kortex's own in the conversation; its actions as (id, words)."""
+    return {"kind": "note", "text": text, "tone": tone, "actions": [list(a) for a in actions]}
+
+
+def turn_end(messages):
+    """What kortex adds under a turn that ended, where the agent's words do not say how it
+    ended: an error, a Deny, a Stop, an answer cut off or missing (as `answer_of` for the
+    palette). `messages`: the conversation up to the turn's end."""
+    error = reply_of(messages)[2]
+    again = ("continue" + SEP + asked_last(messages), "Ask again")
+    if error and error != "Aborted":
+        why = why_stopped(messages, error)
+        return [note(why, "error", *([("login", LOGIN_ROW[0])] if needs_login(why) else []), again)]
+    if not replied(messages, ""):
+        return []
+    answer = answer_of(messages)
+    if answer[0] in (DENIED, DENIED_AFTER):
+        return [note(answer[0], "stopped")]
+    if answer[0] == CUT_OFF:
+        return [note("Cut off: the agent stopped before it finished.", "warning", again)]
+    if answer == [NO_ANSWER]:
+        return [note(NO_ANSWER, "warning", again)]
+    if answer[-1] == THOUGHT_ONLY:
+        return [{"kind": "say", "text": answer[0]}, note(THOUGHT_ONLY, "info", again)]
+    if answer[-1] in (STOPPED, UNFINISHED):
+        return [note(answer[-1], "stopped" if answer[-1] == STOPPED else "info")]
+    return []
+
+
+def asking_shown(p, messages, handover=False, more=0):
+    """A step that asks, as the window's card: what it would do (`risk`), the step as it is
+    written and the answers. The agent's own words stand above the card in the
+    conversation. `more`: how many wait after this one."""
+    if p["id"] == UNREADABLE["id"]:
+        return note("The agent waits for an answer kortex cannot show (an opencode bug). It clears when opencode "
+                    "restarts.", "warning")
+    label, held = risk(p)
+    kind = p.get("permission")
+    told = asks(p)
+    if kind == "external_directory" and (p.get("metadata") or {}).get("command"):
+        told += f" ({', '.join(p.get('patterns') or [])})"
+    what = asked_for(p, messages)
+    return {"kind": "ask", "id": p["id"], "label": label, "held": held, "more": more,
+            "told": "" if kind in ("bash", None) else told[:1].upper() + told[1:],
+            "step": "" if what == "*" else what, "diff": kind == "edit", "note": service_note(p),
+            "choices": [{"id": k + SEP + p["id"], "kind": k, "text": words, "covers": covers}
+                        for k, words, covers in choices(p, handover)]}
 
 
 # A connected service whose server did not start (the test round of 30 November 2026:
@@ -2696,6 +2856,13 @@ class Kortex:
         self.ran = []  # what ran on that yes, without a row of its own, for the answer to say
         self.asks = {}  # the notification that asks, by the step's request id or the question's (id, index)
         self.quiet_at = None  # when the agent's server said last that nothing of it works
+        self.instead = None  # the step that asks, when the next request is to take its place
+        self.window = "closed"  # kortex's window: closed, hidden (minimised), open (behind others) or front
+        self.in_window = False  # what runs now was pressed in the window: nothing is to be opened for it
+        self.told_window = None  # what the window was told last
+        self.drawn = None  # (session, messages) the window drew last, shown on while newer ones are fetched
+        self.recent = None  # the conversations the window lists
+        self.clock = (None, 0)  # (asked_at, the same moment as the wall clock says it)
         self.busy_since = None  # since when the server kortex started runs and does not answer in time
         # The conversation shown last, kept across a restart of kortex: after one, `kortex ›`
         # showed nothing and the list's examples.
@@ -2704,8 +2871,10 @@ class Kortex:
             kept = memory.read_text().split() if memory else []
         except OSError:
             kept = []
+        self.talked_at = None  # when the user or the agent said something last
         if len(kept) == 2 and kept[0] == agent.title:
             self.session = kept[1]
+            self.talked_at = now() - max(0, time.time() - memory.stat().st_mtime)
         # The user's Always, kept by kortex and not by the agent ("kind rule" lines, as
         # "bash ls *"), across restarts in `always` (~/.config/kortex/always)
         self.always = always
@@ -2775,6 +2944,7 @@ class Kortex:
             if error:
                 log(error)
             then(result, error)
+            self.tell_window()
 
         self.background(job, done)
 
@@ -3106,6 +3276,16 @@ class Kortex:
         if action in REPLIES:
             self.reply(state, request, action)
 
+    def deny_first(self, request):
+        """In the background, before a request that takes a step's place: say no to the
+        step, and wait until the agent ended its turn. opencode leaves a request that
+        reaches it before that unanswered."""
+        self.agent.reply(request, REPLIES["deny"])
+        for _ in range(50):
+            if self.agent.status(self.session)[0] == "idle":
+                return
+            time.sleep(0.1)
+
     def pick(self, request, index, label, asked=None):
         """The user's answer to a question of the agent's: sent once every question of
         its request has one; the notification that asked it goes. `asked`: the question,
@@ -3143,9 +3323,11 @@ class Kortex:
             self.waiting = arg
             self.rest, self.ran = None, []  # a yes for the rest was for the request before
             self.request, self.asked_at, self.told, self.followed = arg, self.now(), 0, False
+            self.talked_at = self.now()
             self.put_off, self.retrying_since = False, None
             self.sends += 1
             mine, at = self.sends, self.asked_at
+            instead, self.instead = self.instead, None
             if kind == "ask":
                 self.last_new = mine
             log(f"asking {self.agent.title}" + (" in the conversation" if kind == "continue" else ""))
@@ -3158,6 +3340,8 @@ class Kortex:
                     raise NotReady(reason)
                 if kind == "ask" or not self.session:
                     self.session = self.agent.new_session(head(arg, 60))
+                if instead:
+                    self.deny_first(instead)
                 try:
                     until_free(self.agent.add_services)
                 except Busy as e:
@@ -3251,6 +3435,209 @@ class Kortex:
 
                 self.work(lambda: self.agent.messages(session), read)
 
+    # ---- the window ----
+
+    @property
+    def closed(self):
+        """Nothing of the conversation is open: neither KRunner on it nor the window."""
+        return self.shown is None and self.window in ("closed", "hidden")
+
+    @property
+    def unseen(self):
+        """The user does not look at the conversation: the palette does not show it, and
+        the window is closed, minimised or behind others."""
+        return self.shown is None and self.window != "front"
+
+    def present(self):
+        """Show the conversation: in the window, or in KRunner where there is none."""
+        if self.desktop.windowed():
+            self.desktop.open_window()
+        else:
+            self.desktop.query(self.opening)
+
+    def window_is(self, state):
+        """The window says how it stands (`self.window`), when it opens and at each change."""
+        came = state == "front" and self.window != "front"
+        self.window = state
+        self.last_activity = self.now()
+        if state == "closed":
+            self.told_window = None
+            return
+        if came:
+            self.refresh()  # what the panel, or a kortex before this one, did meanwhile
+        self.tell_window()
+
+    def say(self, text):
+        """What the user typed in the window: the answer to what the agent asks, what to do
+        in place of a step that asks (a no to it, then the request), a follow-up, or the
+        first request of a conversation."""
+        text = text.strip()
+        if not text:
+            return
+        state = self.current() or {}
+        asked = state.get("questions") or []
+        if state.get("permissions") and not self.waiting:
+            self.instead = state["permissions"][0]["id"]
+            self.press("continue" + SEP + text)
+        elif asked and not self.waiting:
+            self.press(SEP.join(("option", asked[0]["id"], str(asked[0]["index"]), text)))
+        else:
+            self.press(("continue" if self.session else "ask") + SEP + text)
+
+    def press(self, match_id, action=""):
+        """Something pressed in the window, by its match id: what Enter on that row does in
+        the palette, with nothing opened after it, since the window is."""
+        self.in_window = True
+        try:
+            self.run(match_id, action)
+        finally:
+            self.in_window = False
+        if match_id.startswith("session" + SEP):
+            self.refresh()
+        self.tell_window()
+
+    def stop(self):
+        """The window's Stop."""
+        if self.session:
+            session = self.session
+            self.last_activity = self.now()
+            self.work(lambda: self.agent.abort(session), self.failing("Not stopped"))
+
+    def fresh(self):
+        """A new, empty conversation; what this one has under way goes on, and a
+        notification follows it. Not while a request is on its way: the conversation it
+        begins would take the new one's place."""
+        if not self.waiting:
+            self.problem = self.unreachable = ""
+            self.busy_since = None
+            self.switch(None)
+            self.tell_window()
+
+    def list_recent(self):
+        """The conversations for the window's list, which shows them once they are here."""
+        def listed(found, _error):
+            if found is not None:
+                self.recent = found
+
+        self.last_activity = self.now()
+        self.work(lambda: self.agent.sessions(RECENT), listed, "recent")
+
+    def tell_window(self):
+        """Hand the window the conversation when what it shows changed."""
+        if self.window == "closed":
+            return
+        talk = self.talk()
+        if talk != self.told_window:
+            self.told_window = talk
+            self.desktop.tell_window(talk)
+
+    def talk(self):
+        """The conversation as the window shows it: its title, its blocks in order (what
+        the user and the agent said, the steps, kortex's notes, a step or a question that
+        asks) and, last, what the agent does now (`live`), or None."""
+        state = self.current()
+        if state:
+            self.drawn = (self.session, state["messages"])
+        begins = bool(self.waiting) and self.last_new == self.sends  # this request begins a conversation
+        messages = self.drawn[1] if self.drawn and self.drawn[0] == self.session and not begins else []
+        asking = bool(state and not self.waiting and (state["permissions"] or state.get("questions")))
+        # what the user asked and the agent does not show yet: on its way, or not sent
+        asked = self.waiting or (self.request if self.asked_at is not None or self.problem_was == "Not sent"
+                                 and self.problem else "")
+        pending = asked if asked and (self.waiting or not state or asked_last(messages) != asked.strip()) else ""
+        working = bool(asked and not self.problem) or bool(state and state["status"][0] != "idle") or asking
+        cutting = bool(state) and cut_off(messages) and self.cut_fetches < 2
+        blocks, cut = [], turns(messages) if messages else []
+        waits = {(p.get("tool") or {}).get("callID") for p in state["permissions"]} - {None} if asking else ()
+        # The last request came while the agent answered the one before, and still does
+        queued = bool(state and state["status"][0] != "idle" and len(cut) + bool(pending) > 1 and (
+            pending or answered_meanwhile(messages) and not answered_meanwhile(messages, ended=True)))
+        for i, (until, turn) in enumerate(cut):
+            blocks += turn_shown(turn, waits)
+            if queued and i == len(cut) - 1 - (not pending):
+                continue  # not ended
+            if i < len(cut) - 1 or not (working or cutting):
+                # what an earlier turn offered (Ask again) is past: its words stay
+                blocks += [b if i == len(cut) - 1 or b["kind"] != "note" else dict(b, actions=[])
+                           for b in turn_end(until)]
+        if (state and not working and not pending and messages and not replied(messages, "")
+                and not reply_of(messages)[2]):
+            blocks.append(note(NOT_TAKEN, "warning", ("continue" + SEP + asked_last(messages), "Ask again")))
+        if pending:
+            blocks.append({"kind": "you", "text": pending})
+        if queued and blocks[-1]["kind"] == "you":
+            blocks[-1] = dict(blocks[-1], waits="Waits until this answer ends")
+        if self.ran and not working:  # what no card asked for: said, never left to the agent's own account
+            blocks.append(note(f"Ran on {ALLOW_REST}, without a question of its own:\n" + "\n".join(
+                shorten_end(" ".join(line.split()), 200) for line in self.ran)))
+        blocks += self.notes(state)
+        if asking:
+            blocks += self.asking_blocks(state)
+        return {"session": self.session or "", "title": head(asked_last(cut[0][1]) if cut else pending, 80),
+                "agent": " · ".join(w for w in (self.agent.title, provider_label(provider_of(messages))) if w),
+                "blocks": blocks, "live": None if asking else self.live(state, messages, working or cutting),
+                "loading": bool(self.session and not state and not blocks and not self.unreachable),
+                "examples": [] if blocks or self.session else list(EXAMPLES), "sending": bool(self.waiting),
+                "rest": self.rest is not None and self.rest == self.session,
+                "handover": handover_on() if self.agent.title != "Hermes" else None,
+                "recent": None if self.recent is None else [
+                    {"id": s["id"], "title": s.get("title") or "Conversation",
+                     "at": s.get("time", {}).get("updated", 0)} for s in self.recent]}
+
+    def notes(self, state):
+        """What kortex says itself at the conversation's end: what went wrong, a service that
+        did not start, another conversation that waits for an answer."""
+        found = []
+        for name, why in sorted(((state or {}).get("failed") or {}).items()):
+            found.append(note(SERVICE_DOWN.format(title=service_title(name), name=name, why=f": {why}" if why else ""),
+                              "warning"))
+        if self.problem:
+            again = self.request if self.problem_was == "Not sent" else ""
+            offered = [("problem" + SEP + again, "Ask again")] if again else []
+            if needs_login(self.problem):
+                offered.insert(0, ("login", LOGIN_ROW[0]))
+                if self.desktop.patina():
+                    offered.append(("welcome", WELCOME_ROW[0]))
+            found.append(note(f"{self.problem_was}: {self.problem}", "error", *offered))
+        elif self.unreachable:
+            found.append(note(self.unreachable, "error", ("problem", "Try again")))
+        for match_id, text, *_rest in self.earlier_waiting():
+            found.append(note(text, "warning", (match_id, "Show it")))
+        return found
+
+    def asking_blocks(self, state):
+        """The step that asks first, or else the agent's question, as a card."""
+        if state["permissions"]:
+            return [asking_shown(state["permissions"][0], state["messages"], self.handover,
+                                 len(state["permissions"]) - 1)]
+        q = state["questions"][0]
+        about = q.get("about") or []
+        return [{"kind": "question", "id": f"{q['id']} {q['index']}", "text": q["question"], "choices": [
+            {"id": SEP.join(("option", q["id"], str(q["index"]), label)), "text": label,
+             "covers": about[i] if i < len(about) else ""} for i, label in enumerate(q["options"])]}]
+
+    def live(self, state, messages, working):
+        """What the agent does now, as {line, since, stop}: `since` is the wall clock's time
+        the request was made, so the window counts the seconds itself; None when it rests."""
+        if not working:
+            return None
+        if self.clock[0] != self.asked_at:
+            self.clock = (self.asked_at, 0 if self.asked_at is None else int(time.time() - (self.now() - self.asked_at)))
+        stop = bool(self.session and not self.waiting and hasattr(self.agent, "abort"))
+        status, retry = state["status"] if state else ("busy", "")
+        if self.waiting and (not self.agent.url or self.agent.stopped()):
+            line = f"Starting {self.agent.title}"
+        elif self.busy_since is not None:
+            line = f"{self.agent.title} is slow to answer; your request waits"
+        elif status == "retry" and retry:
+            line = retry_words(retry, provider_of(messages))
+        else:
+            now = messages if state and not self.waiting else []
+            thinking, words = latest_of(now)
+            line = "Thinking" + (f" · {words}" if words else "") if thinking else (doing(now) or "working")
+            line = line[:1].upper() + line[1:]
+        return {"line": line, "since": self.clock[1], "stop": stop}
+
     def login(self):
         """Log in to the agent's provider, the row under an error that says it has no key:
         `patina ai login` in a terminal, which also picks another provider, else the
@@ -3295,14 +3682,20 @@ class Kortex:
                 self.panel_of = (pid, session)
                 self.desktop.dock(pid)
             self.failed(None, error, "The panel did not open")
-            if error and self.shown is None:  # Meta+Shift+A with the palette closed: nothing else would say so
+            if error and self.unseen:  # Meta+Shift+A with the palette closed: nothing else would say so
                 self.notify(f"{NAME}: the panel did not open", str(error))
 
         self.work(lambda: self.agent.attach(session), opened, "panel")  # a second press while it starts adds none
 
     def reopen(self, query, menu=False):
         """After a run, which closes KRunner, or the start menu (`menu`): open KRunner
-        on the conversation. Only a run in KRunner is followed by KRunner's teardown."""
+        on the conversation, or the window where there is one. Only a run in KRunner is
+        followed by KRunner's teardown."""
+        if self.in_window:
+            return
+        if self.desktop.windowed() and self.parse(query)[0] == "view":
+            self.present()
+            return
         self.closing_at = None if menu else self.now()
         self.desktop.query(query)
 
@@ -3322,10 +3715,18 @@ class Kortex:
     def open(self):
         """Meta+A (patina's `ask` key): KRunner on kortex alone, on the conversation while
         a request runs or waits for an answer, else on `ai` for a new request: KRunner
-        calls no runner for an empty field, so an empty one showed nothing at all."""
+        calls no runner for an empty field, so an empty one showed nothing at all.
+        With the window: the window, on the conversation when it is open already, at work
+        or talked in within TALKED seconds, else on a new one."""
         self.last_activity = self.now()
         state = self.current() or {}
         busy = self.asked_at is not None or self.waiting or state.get("permissions") or state.get("questions")
+        if self.desktop.windowed():
+            if self.window == "closed" and not busy and (
+                    self.talked_at is None or self.now() - self.talked_at >= TALKED):
+                self.fresh()
+            self.present()
+            return
         # `ai`: the hint, what a request looks like and the recent conversations; what is
         # typed after it is a new request
         self.desktop.query(self.opening if busy and self.session else TRIGGER + " ")
@@ -3336,7 +3737,7 @@ class Kortex:
         if note in self.shows:
             if self.shows[note]:
                 self.switch(self.shows[note])
-            self.desktop.query(self.opening)
+            self.present()
 
     def act(self, note, action):
         """A notification's action: Show (or a click on it) opens the conversation; one
@@ -3400,7 +3801,8 @@ class Kortex:
         if self.asked_at is None:
             return
         log(f"{summary} after {seconds(self.now() - self.asked_at)}")
-        if self.shown is None:  # an answer's Markdown read, as in the palette
+        self.talked_at = self.now()
+        if self.unseen:  # an answer's Markdown read, as in the palette
             self.notify(summary, rich(body or "Done.", ""), max(self.told, 0), styled=True)
         self.asked_at = None
         self.rest = None  # the yes was for this request; `ran` stays for its answer to show
@@ -3433,7 +3835,7 @@ class Kortex:
             self.retrying_since = None
         elif self.retrying_since is None:
             self.retrying_since = self.now()
-        if (status == "retry" and self.shown is None and not self.put_off
+        if (status == "retry" and self.closed and not self.put_off
                 and ("next try" in why or self.now() - self.retrying_since >= TELL_RETRY)):
             # A limit that lasts, or a provider that cannot be reached: said once, in a
             # notification that stays in the history; "working on it" said nothing of it
@@ -3442,7 +3844,7 @@ class Kortex:
             self.notify(f"{NAME} waits for the provider", f"{retry_words(why, provider_of(state['messages']))}\n{self.request}\nIt tries again by "
                         "itself. Show opens the conversation, where Stop ends it.", max(self.told, 0), follows=True)
             return
-        if (self.shown is None and not self.told and self.now() - self.asked_at >= TELL_AFTER
+        if (self.closed and not self.told and self.now() - self.asked_at >= TELL_AFTER
                 and not state["permissions"] and not state.get("questions")):
             # not while a step or a question waits: its own notification asks, and
             # "working on it" after it read as if the agent went on
@@ -3583,7 +3985,12 @@ class Kortex:
             self.follow()
             return
         self.follow()
+        self.tell_window()
         state = self.current() or {}
+        if not self.unseen:  # asked in the window, before the user's eyes
+            self.notified.update(p["id"] for p in state.get("permissions", []))
+            self.notified.update((q["id"], q["index"]) for q in state.get("questions", []))
+            return
         for p in state.get("permissions", []):
             if p["id"] not in self.notified:
                 self.notified.add(p["id"])
@@ -3663,6 +4070,22 @@ def main():
                 return False
 
             GLib.timeout_add(150, call)
+
+        def windowed(self):
+            return window_on()
+
+        def open_window(self):
+            """Bring kortex's window to the front; D-Bus starts its program. One that does
+            not start leaves the conversation to KRunner."""
+            def failed(e):
+                log(f"the window did not open: {e}")
+                self.query(kortex.opening)
+
+            bus.call_async(WINDOW, "/window", WINDOW, "Show", "s", (os.environ.pop("XDG_ACTIVATION_TOKEN", ""),),
+                           ignore, failed, timeout=20)
+
+        def tell_window(self, talk):
+            runner.Conversation(json.dumps(talk))
 
         def copy(self, text):
             try:
@@ -3850,12 +4273,46 @@ def main():
             # Not KRunner's: what Meta+Shift+A calls (patina's agent.desktop)
             kortex.panel()
 
+        # What the window calls (kortex-window.py), and the signal that tells it the news.
+
+        @dbus.service.method(SERVICE, in_signature="s")
+        def Window(self, state):
+            kortex.window_is(str(state))
+
+        @dbus.service.method(SERVICE, in_signature="s")
+        def Say(self, text):
+            kortex.say(str(text))
+
+        @dbus.service.method(SERVICE, in_signature="ss")
+        def Press(self, match_id, action):
+            kortex.press(str(match_id), str(action))
+
+        @dbus.service.method(SERVICE)
+        def Stop(self):
+            kortex.stop()
+
+        @dbus.service.method(SERVICE)
+        def New(self):
+            kortex.fresh()
+
+        @dbus.service.method(SERVICE)
+        def Recent(self):
+            kortex.list_recent()
+
+        @dbus.service.signal(SERVICE, signature="s")
+        def Conversation(self, talk):
+            pass
+
     try:
         name = dbus.service.BusName(SERVICE, bus, do_not_queue=True)
     except dbus.exceptions.NameExistsException:
         log(f"{SERVICE} runs already")
         return 0
-    Runner(name, OBJECT_PATH)
+    runner = Runner(name, OBJECT_PATH)
+    # A window that ended without a word (killed, crashed) is closed.
+    bus.add_signal_receiver(
+        lambda _name, _old, new: None if new else kortex.window_is("closed"), signal_name="NameOwnerChanged",
+        dbus_interface="org.freedesktop.DBus", path="/org/freedesktop/DBus", arg0=WINDOW)
 
     def tick():
         try:

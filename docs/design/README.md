@@ -56,7 +56,7 @@ rows that only filled space to keep five rows were left out.
 ## A window for the conversation (December 2026)
 
 [`chat-window.html`](chat-window.html): a mock of B with D's docking, to click through.
-A proposal, not a decision: kortex still answers in KRunner.
+Built after 0.13.1, as [the window](../how-it-works.md#the-window).
 
 **Why the question came back.** Not a tester's report but a concern about the design:
 the conversation takes KRunner's one field and window, and quick jobs turn out to need
@@ -68,7 +68,14 @@ widget's popup, because it is to stay open when the user clicks elsewhere. It do
 the right edge on request, where it could take the terminal panel's place. The text
 field keeps the focus when a step asks, so Enter never allows one by accident.
 
-**To find out before it is built.**
+**What was decided.** It opens in the middle of the screen, other windows may cover it
+unless it is docked, and Meta+A goes on with a conversation for 15 minutes. It is Qt's
+widgets through `python3-pyqt6` (17.5 MB on Debian 13 with Plasma, which brings the Qt
+libraries), in a program of its own, so that kortex runs without it. In a nested KWin
+6.3.6 a KWin script brought the window to the front with the keyboard every time; a real
+desktop is still to confirm it.
+
+**What was to find out before it was built.**
 
 - Whether Meta+A brings the open window to the front with the keyboard on Wayland, on
   a real Plasma desktop.

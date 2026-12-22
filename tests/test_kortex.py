@@ -131,6 +131,16 @@ class FakeDesktop:
         self.has_patina = None  # patina's command, when this desktop has patina
         self.edited = []
         self.buttons, self.dismissed = [], []  # each notification's own actions; those closed
+        self.has_window, self.opened, self.talks = False, 0, []  # the window: there, brought up, told
+
+    def windowed(self):
+        return self.has_window
+
+    def open_window(self):
+        self.opened += 1
+
+    def tell_window(self, talk):
+        self.talks.append(talk)
 
     def patina(self):
         return self.has_patina

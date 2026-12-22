@@ -44,6 +44,35 @@ kortex ›     ⚠ Changes your network
 - Nothing reaches the agent before Enter. KRunner keeps its last queries, requests to
   the agent included, in `~/.local/share/krunnerstaterc`.
 
+## The window
+
+With `python3-pyqt6` installed (`sudo apt install python3-pyqt6`), the conversation opens
+in a window of kortex's own; KRunner and the start menu stay where you ask. Without it, or
+with `off` in `~/.config/kortex/window`, the conversation is in KRunner, as
+[the next section](#the-conversation) describes; `echo off > ~/.config/kortex/window`
+takes effect at the next request.
+
+- **Meta+A** opens it, or brings it to the front as it is. Closed, it opens on the
+  conversation of the last 15 minutes or one still at work, else on a new one.
+- **It stays open** when you click elsewhere, and other windows may cover it. Dock
+  (Ctrl+Shift+D) puts it at the right edge, full height and above other windows; it
+  remembers both that and its size.
+- **Enter sends**, Shift+Enter begins a new line. While the agent works, a message waits
+  until its answer ends, and Stop is in the place of Send while nothing is typed.
+- **A step that asks** is a card: what it would do in kortex's words, the step itself,
+  and its answers to click (or Tab and Enter). The keyboard stays in the text field, so
+  Enter never allows. What you type meanwhile is what to do instead: kortex says no to
+  the step first. A card takes no click in its first half second, in case that click
+  was meant for what stood there before.
+- **The agent's steps** are one line, "3 steps: df, du, read a file"; a click shows each
+  with its command and the end of its output.
+- **A question of the agent's** has its answers as buttons; typing answers it as well.
+- **The bar** has a new conversation (Ctrl+N), your conversations (Ctrl+H), Dock, and a
+  menu with the agent's instructions, its own view in a terminal, and
+  [Allow the rest of this task](#allow-the-rest-of-this-task).
+- **Closing it** (Ctrl+W) stops nothing: a notification follows the request to its
+  answer, as it does while the window is behind others.
+
 ## The conversation
 
 Enter sends the request and opens KRunner on the conversation, `kortex ›` (`kortex >` and

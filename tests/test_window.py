@@ -1,0 +1,249 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Unit tests of the window: what kortex hands it (the conversation as data, what the user
+does in it), and what its own program draws, on Qt's offscreen platform where PyQt6 is
+installed."""
+
+import importlib.util
+import json
+import os
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from test_kortex import PERMISSION, SEP, assistant, busy, kortex, new, step, text, tool, user
+
+HAS_QT = all(importlib.util.find_spec(m) for m in ("PyQt6", "dbus"))
+
+
+def started(*messages, status="idle", permissions=(), questions=()):
+    """A kortex whose window shows a conversation of these messages."""
+    k, oc, desk, clock = new()
+    desk.has_window = True
+    k.session, k.window = "ses_1", "front"
+    oc.history, oc.state = list(messages), (status, "")
+    oc.pending, oc.asking = list(permissions), list(questions)
+    k.refresh()
+    return k, oc, desk, clock
+
+
+def kinds(talk):
+    return [b["kind"] for b in talk["blocks"]]
+
+
+class Talk(unittest.TestCase):
+    def test_every_turn_is_there(self):
+        k, *_ = started(user("a"), assistant(text("One."), tool("read"), tool("bash", command="df -h"), text("Two.")),
+                        user("b"), assistant(text("Three.")))
+        talk = k.talk()
+        self.assertEqual(kinds(talk), ["you", "say", "steps", "say", "you", "say"])
+        self.assertEqual([s["name"] for s in talk["blocks"][2]["steps"]], ["read a file", "df"])
+        self.assertEqual(talk["title"], "a")
+        self.assertIsNone(talk["live"])
+
+    def test_an_empty_one_offers_examples(self):
+        k, *_ = new()
+        self.assertEqual(k.talk()["examples"], list(kortex.EXAMPLES))
+
+    def test_a_step_that_asks_is_a_card_and_not_a_step_too(self):
+        call = dict(tool("bash", "running", command="rm -rf x"), callID="c1")
+        asked = step("per_1", "rm -rf x", tool={"callID": "c1"})
+        k, *_ = started(user("a"), assistant(text("I'll delete x."), call), status="busy", permissions=[asked])
+        talk = k.talk()
+        self.assertEqual(kinds(talk), ["you", "say", "ask"])
+        card = talk["blocks"][-1]
+        self.assertEqual((card["label"], card["held"], card["step"]), ("Deletes", True, "rm -rf x"))
+        self.assertEqual([c["id"] for c in card["choices"]], ["allow" + SEP + "per_1", "deny" + SEP + "per_1"])
+        self.assertIsNone(talk["live"])  # nothing turns while it waits for the user
+
+    def test_a_question_and_its_answer(self):
+        asked = {"id": "q1", "index": 0, "of": 1, "question": "Which?", "options": ["A", "B"], "about": ["first", ""]}
+        k, *_ = started(user("a"), assistant(), status="busy", questions=[asked])
+        card = k.talk()["blocks"][-1]
+        self.assertEqual((card["kind"], card["text"], [c["covers"] for c in card["choices"]]),
+                         ("question", "Which?", ["first", ""]))
+        done = tool("question", questions=[{"question": "Which?"}])
+        done["state"]["metadata"] = {"answers": [["A"]]}
+        k, *_ = started(user("a"), assistant(done, text("A it is.")))
+        self.assertEqual([(b["kind"], b["text"]) for b in k.talk()["blocks"][1:]],
+                         [("say", "Which?"), ("you", "A"), ("say", "A it is.")])
+
+    def test_only_the_last_turn_can_be_asked_again(self):
+        error = {"name": "APIError", "data": {"message": "boom"}}
+        k, *_ = started(user("a"), assistant(error=error), user("b"), assistant(error=error))
+        notes = [b for b in k.talk()["blocks"] if b["kind"] == "note"]
+        self.assertEqual([bool(n["actions"]) for n in notes], [False, True])
+        self.assertEqual(notes[1]["actions"][-1], ["continue" + SEP + "b", "Ask again"])
+
+    def test_a_message_that_waits_says_so_and_the_answer_before_it_is_not_cut_off(self):
+        messages = [user("a"), assistant(text("On it")), user("b")]
+        messages[1]["info"]["time"] = {"created": 1}
+        messages[2]["info"]["time"] = {"created": 5}
+        k, *_ = started(*messages, status="busy")
+        k.agent.history = messages
+        blocks = k.talk()["blocks"]
+        self.assertEqual([b["kind"] for b in blocks], ["you", "say", "you"])
+        self.assertIn("waits", blocks[-1])
+
+    def test_told_only_what_changed(self):
+        k, _oc, desk, _clock = started(user("a"), assistant(text("One.")))
+        told = len(desk.talks)
+        k.tick()
+        k.tick()
+        self.assertEqual(len(desk.talks), told)
+
+    def test_as_json(self):
+        k, *_ = started(user("a"), assistant(text("One.")), status="busy", permissions=[PERMISSION])
+        json.dumps(k.talk())
+
+
+class Does(unittest.TestCase):
+    """What the user does in the window."""
+
+    def test_the_first_message_and_a_follow_up(self):
+        k, oc, desk, _clock = new()
+        desk.has_window, k.window = True, "front"
+        k.say("  why?  ")
+        k.say("and now?")
+        self.assertEqual(oc.asked, [("ses_1", "why?"), ("ses_1", "and now?")])
+        self.assertEqual((desk.queries, desk.opened), ([], 0))  # nothing opens over the window
+        k.say("   ")
+        self.assertEqual(len(oc.asked), 2)
+
+    def test_typed_while_a_step_asks_says_no_first(self):
+        k, oc, *_ = started(user("a"), assistant(text("I'll do it.")), status="busy", permissions=[PERMISSION])
+        did = []
+        oc.reply = lambda request, reply: (did.append((request, reply)), setattr(oc, "state", ("idle", "")))
+        oc.ask = lambda session, t: did.append((session, t))
+        k.say("use 12 instead")
+        self.assertEqual(did, [("per_1", "reject"), ("ses_1", "use 12 instead")])
+
+    def test_typed_while_the_agent_asks_is_the_answer(self):
+        asked = {"id": "q1", "index": 0, "of": 1, "question": "Which?", "options": ["A"], "about": [""]}
+        k, oc, *_ = started(user("a"), assistant(), status="busy", questions=[asked])
+        k.say("neither")
+        self.assertEqual((oc.answered, oc.asked), ([("q1", [["neither"]])], []))
+
+    def test_stop_and_new(self):
+        k, oc, *_ = started(*busy()["messages"], status="busy")
+        k.stop()
+        self.assertEqual(oc.aborted, ["ses_1"])
+        k.fresh()
+        self.assertEqual((k.session, k.talk()["blocks"]), (None, []))
+
+
+class Opens(unittest.TestCase):
+    def test_meta_a_goes_on_with_what_was_just_talked_about(self):
+        k, _oc, desk, clock = started(user("a"), assistant(text("One.")))
+        k.window, k.talked_at = "closed", clock.t
+        clock.t += kortex.TALKED - 1
+        k.open()
+        self.assertEqual((k.session, desk.opened, desk.queries), ("ses_1", 1, []))
+        clock.t += 1
+        k.open()
+        self.assertEqual((k.session, desk.opened), (None, 2))
+
+    def test_meta_a_leaves_an_open_window_on_its_conversation(self):
+        k, _oc, desk, clock = started(user("a"), assistant(text("One.")))
+        k.window, k.talked_at = "open", clock.t
+        clock.t += kortex.TALKED * 4
+        k.open()
+        self.assertEqual((k.session, desk.opened), ("ses_1", 1))
+
+    def test_asking_in_krunner_opens_it(self):
+        k, oc, desk, _clock = new()
+        desk.has_window = True
+        k.run("ask" + SEP + "why?", "")
+        self.assertEqual((len(oc.asked), desk.opened, desk.queries), (1, 1, []))
+
+    def test_no_notification_before_the_users_eyes(self):
+        for window, notes in (("front", 0), ("open", 1), ("closed", 1)):
+            k, oc, desk, _clock = started(user("a"), assistant(), status="busy")
+            k.window = window
+            k.request, k.asked_at = "a", k.now()
+            oc.pending = [PERMISSION]
+            k.tick()
+            k.tick()
+            asked = [n for n in desk.notes if "Working" not in n[0]]
+            self.assertEqual(min(len(asked), 1), notes, (window, desk.notes))
+
+    def test_off_by_choice_or_without_qt(self):
+        with mock.patch.dict(os.environ, KORTEX_WINDOW="off"):
+            self.assertFalse(kortex.window_on())
+        with (mock.patch.dict(os.environ, KORTEX_WINDOW=""),
+              mock.patch.object(kortex.importlib.util, "find_spec", return_value=None)):
+            self.assertFalse(kortex.window_on())
+
+
+@unittest.skipUnless(HAS_QT, "needs python3-pyqt6 and python3-dbus")
+class Drawn(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        spec = importlib.util.spec_from_file_location("kortex_window", Path(kortex.__file__).with_name("kortex-window.py"))
+        cls.w = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.w)
+        cls.app = cls.w.QApplication([])
+        cls.w.LOOK = cls.w.Look()
+
+    def window(self, talk):
+        calls = []
+        window = self.w.Window(lambda *a: calls.append(a), lambda script: None)
+        self.addCleanup(window.deleteLater)
+        window.show()
+        window.activateWindow()
+        window.show_talk(talk)
+        self.pump()
+        return window, calls
+
+    def pump(self, seconds=0.05):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.app.processEvents()
+
+    def test_draws_all_there_is(self):
+        k, *_ = started(user("a"), assistant(text("# T\n\n- x\n\n|a|b|\n|-|-|\n|1|2|\n\n```sh\nls\n```\n<b>x</b>"),
+                                             tool("bash", command="df")), status="busy", permissions=[PERMISSION])
+        window, _calls = self.window(k.talk())
+        self.assertEqual([type(b).__name__ for b in window.blocks], ["You", "Say", "Steps", "Ask"])
+        self.assertEqual([p[0] for p in window.blocks[1].parts], ["prose", "code", "prose"])
+        window.blocks[2].toggle()
+        self.pump()
+
+    def test_enter_in_the_field_never_allows(self):
+        k, *_ = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
+        window, calls = self.window(k.talk())
+        self.pump(self.w.HOLD / 1000 + 0.2)
+        from PyQt6.QtTest import QTest
+        QTest.keyClick(window.field.edit, self.w.Qt.Key.Key_Return)
+        QTest.keyClick(window.field.edit, self.w.Qt.Key.Key_Space)
+        self.assertEqual([c for c in calls if c[0] in ("Press", "Say", "Stop")], [])
+
+    def test_a_card_answers_once_and_not_at_once(self):
+        k, *_ = started(user("a"), assistant(), status="busy", permissions=[PERMISSION])
+        window, calls = self.window(k.talk())
+        allow = next(b for b in window.blocks[-1].findChildren(self.w.QPushButton) if b.text() == kortex.ALLOW_ONCE)
+        allow.click()
+        self.assertNotIn(("Press", "allow" + SEP + "per_1", ""), calls)
+        self.pump(self.w.HOLD / 1000 + 0.2)
+        allow.click()
+        allow.click()
+        self.assertEqual(calls.count(("Press", "allow" + SEP + "per_1", "")), 1)
+
+    def test_a_link_opens_only_the_web(self):
+        prose = self.w.Prose("[a](file:///etc/passwd) ![x](file:///etc/passwd)")
+        from PyQt6.QtCore import QUrl
+        opened = []
+        with mock.patch.object(self.w.QDesktopServices, "openUrl", opened.append):
+            for url in ("file:///etc/passwd", "javascript:x", "https://example.org"):
+                prose.follow(QUrl(url))
+        self.assertEqual([u.toString() for u in opened], ["https://example.org"])
+        self.assertIsNone(prose.loadResource(2, None))
+
+    def test_code_blocks(self):
+        self.assertEqual(self.w.pieces("a\n```py\nx\n```\nb"), [("prose", "a"), ("code", "x"), ("prose", "b")])
+        self.assertEqual(self.w.pieces("a\n```\nstill open"), [("prose", "a"), ("code", "still open")])
+
+
+if __name__ == "__main__":
+    unittest.main()

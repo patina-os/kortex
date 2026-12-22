@@ -56,6 +56,10 @@ proposes before you allow it.
 - **Ask from anywhere.** Meta+A opens the palette on the agent alone, and on the
   conversation while the agent waits for your answer. Any search in Meta+Space or the
   start menu ends with "Ask kortex: …", first when it reads as a question.
+- **A window that stays.** With `python3-pyqt6` installed, the conversation opens in a
+  window of kortex's own: every turn, tables and code, and each step that asks as a card.
+  Dock it beside your work, or leave it behind your windows until a notification calls.
+  Without it, all of this is in the palette.
 - **A conversation, not a console.** The palette reads like a chat: the seconds,
   what the agent wrote, thought or does last ("running a command"), then its answer.
   Its commands are in the panel, for when you want to see them.
@@ -129,7 +133,7 @@ Then open KRunner (Meta+Space or Alt+Space), type a request and pick "Ask kortex
 
 | Where | What |
 |---|---|
-| Meta+A (patina) | the palette on the agent alone: type a request, Enter; the conversation while the agent waits for you |
+| Meta+A (patina) | the window; without it, the palette on the agent alone: type a request, Enter |
 | Meta+Shift+A (patina) | the panel: the agent's own view of the conversation, docked at the right edge |
 | any search, Meta+Space or the start menu | ends with "Ask kortex: …"; first for a question |
 | `ai` and a request | a row that asks only the agent; Enter sends it |

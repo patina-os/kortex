@@ -7,7 +7,8 @@ start menu                              │                            or hermes
 notifications <─D-Bus───────────────────┘                 Ollama (local) or a cloud provider
 ```
 
-One Python program, `kortex.py`, with a KRunner desktop file and a D-Bus service file.
+One Python program, `kortex.py`, with a KRunner desktop file and a D-Bus service file;
+and `kortex-window.py`, which draws [the window](#the-window).
 
 ## A KRunner D-Bus runner
 
@@ -169,6 +170,30 @@ Hermes reads its own (`mcp_servers` in `~/.hermes/config.yaml`) when its gateway
 starts, and keeps a conversation's tools as they were when it began: when the file
 changed, kortex stops the gateway it started once no run is busy, and the next request
 starts it again, so the service is there from the next conversation on.
+
+## The window
+
+`kortex-window.py` draws the conversation with Qt's widgets and decides nothing. kortex
+builds what it shows as plain data (`Kortex.talk`: the blocks of the conversation in
+order, what the agent does now, what is offered) from the functions the palette's rows
+come from, and sends it as JSON in a D-Bus signal, `Conversation`, whenever it changed.
+The window sends back what was typed (`Say`) or the id of what was pressed (`Press`),
+the same ids KRunner sends for a row, and how it stands (`Window`: closed, hidden, open,
+front), which decides whether a notification tells of an answer. A docked window
+counts as seen.
+
+D-Bus activation starts it for kortex's `Show`. Closed, it keeps what was typed for ten
+minutes and then ends; a kortex that restarts hears of the window from the window.
+
+On Wayland a program may neither place its window nor raise it without a token of the
+window manager's, which Plasma did not always give one started from a shortcut. So the
+window asks KWin with a script, as the panel does (`~/.local/state/kortex/window.js`).
+Plasma's Qt plugin tells KWin a colour scheme for the title bar where the program names
+one (`KDE_COLOR_SCHEME_PATH`): the window names the desktop's with the bar in its own
+background, for the moment KWin takes it over.
+
+The agent's Markdown is read without HTML, loads no picture and no file, and a link
+opens only when it is a web or mail address and you click it.
 
 ## The panel
 

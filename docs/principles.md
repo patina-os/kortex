@@ -34,11 +34,12 @@
   password there. patina sets the session's `SUDO_ASKPASS` to a password dialog in the
   theme's colours and tells the agent to run `sudo -A`; on another desktop, point
   `SUDO_ASKPASS` at a dialog of your own (`ksshaskpass`, for one) for the same.
-- **Python 3**, with `python3-dbus` and `python3-gi` from Debian's archive: one readable
-  program, no build step. kortex may be Python because it lives in a repository of its
+- **Python 3**, with `python3-dbus` and `python3-gi` from Debian's archive: a
+  readable program, no build step; its window is a second one, on `python3-pyqt6`. kortex may be Python because it lives in a repository of its
   own; patina's own tooling is bash.
-- **Small and boring**: one program, one desktop file for KRunner, one D-Bus service
-  file, one icon. No daemon beyond what D-Bus activation starts, no model runtime of
+- **Small and boring**: one program that thinks and one that draws its window, a D-Bus
+  service file for each, one icon. The window decides nothing: without it, or without
+  Qt's Python bindings, the palette does all of it. No daemon beyond what D-Bus activation starts, no model runtime of
   its own, no telemetry.
 - **Plasma 6 and its D-Bus runner interface only**; no compiled KRunner plugin, so it
   does not break with a Plasma update's ABI.
