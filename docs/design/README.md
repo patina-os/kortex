@@ -56,7 +56,7 @@ rows that only filled space to keep five rows were left out.
 ## A window for the conversation (December 2026)
 
 [`chat-window.html`](chat-window.html): a mock of B with D's docking, to click through.
-Built after 0.13.1, as [the window](../how-it-works.md#the-window).
+Built as kortex 0.14.0: [the window](../how-it-works.md#the-window).
 
 **Why the question came back.** Not a tester's report but a concern about the design:
 the conversation takes KRunner's one field and window, and quick jobs turn out to need

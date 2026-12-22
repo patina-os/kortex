@@ -43,7 +43,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.13.1"
+VERSION = "0.14.0"
 SERVICE = "io.github.patina_os.kortex"
 OBJECT_PATH = "/runner"
 WINDOW = SERVICE + ".window"  # the name of the window's own program, kortex-window.py
