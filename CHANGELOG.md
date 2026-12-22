@@ -7,6 +7,8 @@ What changed in each release of kortex. The format follows
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-22
+
 ### Fixed
 
 - A sum, a conversion, a file's name or a command no longer puts "Ask kortex" first
